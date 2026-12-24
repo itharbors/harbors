@@ -78,7 +78,6 @@ import {
   summarizeTaskSessions,
   targetLabel,
   taskMarkdown,
-  taskSessionIds,
   taskView,
   type TaskLinkedSessionOption
 } from './task-view.js'
@@ -272,6 +271,8 @@ export function TaskCenter({
   const [searchOpen, setSearchOpen] = useState(false)
   const [showArchived, setShowArchived] = useState(false)
   const [layout, setLayout] = useReleaseState('layout', saved?.layout ?? 'list')
+  const layoutRef = useRef(layout)
+  layoutRef.current = layout
   const [sortMode, setSortMode] = useReleaseState<TaskSortMode>('sort', saved?.sort ?? 'smart')
   const [lastRequest, rememberRequest] = useReleaseState<typeof request>('lastRequest', undefined)
 
@@ -714,7 +715,6 @@ export function TaskCenter({
     }
     setError('', ':create')
     if (selection?.sessionId) clearSelection(true)
-    if (layout === 'board') setLayout('list')
     setCreating(initial)
     setCreateSeq((n) => n + 1)
     setDraftTitlePreview(initial.title ?? '')
@@ -729,7 +729,6 @@ export function TaskCenter({
     }
     setError('', ':create')
     if (selection?.sessionId) clearSelection(true)
-    if (layout === 'board') setLayout('list')
     if (creating) {
       setViewingCreate(true)
       queueMicrotask(() => {
@@ -922,31 +921,13 @@ export function TaskCenter({
     const sessionSnapshot = buildSessionSnapshot(newSessionId, createdSession)
 
     const host = latest.host ?? ''
-    const linked = await mutateTaskRecord(host, {
+    await mutateTaskRecord(host, {
       action: 'link',
       id: latest.id,
       version: latest.version,
       sessionId: newSessionId,
       ...(sessionSnapshot ? { sessionSnapshot } : {})
     })
-    let finalTask = linked ?? latest
-    const blockers = dependenciesOf(
-      allRowsRef.current.filter((r) => (r.host ?? '') === host),
-      finalTask
-    )
-    if (finalTask.status === 'todo' && blockers.length === 0) {
-      const started = await mutateTaskRecord(host, {
-        action: 'start',
-        id: finalTask.id,
-        version: finalTask.version
-      })
-      if (started) finalTask = started
-    }
-    if (mounted.current) {
-      openTaskRef.current({ ...finalTask, id: String(finalTask.id), host }, newSessionId, {
-        waitIfPending: true
-      })
-    }
   }
 
   async function handleSendTaskToSession(taskId: string, sessionId: string) {
@@ -1285,14 +1266,14 @@ export function TaskCenter({
           <SearchIcon size={15} aria-hidden />
         </Button>
       </Tooltip>
-      <Tooltip content={layout === 'board' ? l('返回任务详情', 'Back to task detail') : l('看板总览', 'Board overview')}>
+      <Tooltip content={layout === 'board' && !isCreateCanvas ? l('返回任务详情', 'Back to task detail') : l('看板总览', 'Board overview')}>
         <Button
           size="sm"
           variant="ghost"
-          data-active={layout === 'board' || undefined}
+          data-active={(layout === 'board' && !isCreateCanvas) || undefined}
           aria-label={l('看板视图', 'Board view')}
           onClick={() => {
-            const next = layout === 'board' ? 'list' : 'board'
+            const next = isCreateCanvas ? 'board' : layout === 'board' ? 'list' : 'board'
             if (next === 'board' && selection?.sessionId) clearSelection(true)
             setViewingCreate(false)
             setLayout(next)
@@ -2125,7 +2106,9 @@ export function TaskCenter({
                       setCreating(null)
                       setViewingCreate(false)
                       setDraftTitlePreview('')
-                      openTaskRef.current({ ...created, id: String(created.id), host: '' })
+                      if (layoutRef.current !== 'board') {
+                        openTaskRef.current({ ...created, id: String(created.id), host: '' })
+                      }
                     } else {
                       setDraftTitlePreview('')
                     }
@@ -2153,15 +2136,14 @@ export function TaskCenter({
                       version: created.version
                     })
                     const finalRecord = started ?? created
-                    const firstSession = taskSessionIds(finalRecord)[0]
-                    openTaskRef.current({ ...finalRecord, id: String(finalRecord.id), host: '' }, firstSession, {
-                      waitIfPending: Boolean(firstSession)
-                    })
+                    if (layoutRef.current !== 'board') {
+                      openTaskRef.current({ ...finalRecord, id: String(finalRecord.id), host: '' })
+                    }
                     return true
                   }}
-                  onCreateAndOpenSession={
+                  onCreateWithNewSession={
                     onCreateSession
-                      ? async (fields, newSession, schedule) => {
+                      ? async (fields, newSession, keepOpen, schedule) => {
                           const sessionRefs: Record<string, NonNullable<ReturnType<typeof buildSessionSnapshot>>> = {}
                           for (const sid of fields.sessionIds ?? []) {
                             const snap = buildSessionSnapshot(sid)
@@ -2174,9 +2156,16 @@ export function TaskCenter({
                             ...(schedule?.recurrence ? { recurrence: schedule.recurrence } : {})
                           })
                           if (!created) return false
-                          setCreating(null)
-                          setViewingCreate(false)
-                          setDraftTitlePreview('')
+                          if (!keepOpen) {
+                            setCreating(null)
+                            setViewingCreate(false)
+                            setDraftTitlePreview('')
+                            if (layoutRef.current !== 'board') {
+                              openTaskRef.current({ ...created, id: String(created.id), host: '' })
+                            }
+                          } else {
+                            setDraftTitlePreview('')
+                          }
                           await handleStartNewSessionForTask(
                             String(created.id),
                             newSession.targetType,
