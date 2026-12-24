@@ -163,7 +163,11 @@ it('operates on the single local roaming ledger without polling remote compute n
   // Unscheduled `:local-8` appears immediately in unified left tree AND auto-selects in right detail pane without switching categories!
   const editorTitle = el.querySelector<HTMLTextAreaElement>('[data-task-expanded=":local-8"] .task-inline-card__title')!
   expect(editorTitle.value).toBe('Roaming Task')
-  expect(el.querySelector('.task-tree__session')?.textContent).toMatch(/Mini（离线）|Mini \(offline\)/)
+  const treeSession = el.querySelector<HTMLButtonElement>('.task-tree__session')!
+  expect(treeSession.querySelector('.task-tree__session-state')).toBeNull()
+  expect(treeSession.textContent).not.toMatch(/Mini（离线）|Mini \(offline\)/)
+  expect(treeSession.getAttribute('title')).toMatch(/Mini（离线）|Mini \(offline\)/)
+  expect(treeSession.querySelector('.hb-status-dot')?.getAttribute('title')).toMatch(/Mini（离线）|Mini \(offline\)/)
   expect(el.querySelector('.task-editor')?.textContent).toMatch(/Mini（离线）|Mini \(offline\)/)
 
   // Pressing Enter on title saves title and moves focus to notes WITHOUT kicking user out of the detail editor
