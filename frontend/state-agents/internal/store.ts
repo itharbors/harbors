@@ -9,6 +9,7 @@ import {
 } from './composer.js'
 import { onHostId, randomUuid, resourceHost } from '@harbor/contracts'
 import {
+  ONLINE_PLUGIN_RPC_TIMEOUT_MS,
   RPC_METHOD,
   type ChatAttachmentMeta,
   type ChatAttachmentRef,
@@ -136,7 +137,7 @@ export interface AgentsState extends AgentHistoryActions {
   loadCatalog: () => Promise<void>
   loadPlugins: (
     host?: string,
-    options?: { readonly reload?: boolean }
+    options?: { readonly reload?: boolean; readonly quiet?: boolean }
   ) => Promise<void>
   installPluginLink: (targetPath: string, host?: string) => Promise<Result<AgentPluginsResult>>
   installPluginPackage: (packageBase64: string, host?: string) => Promise<Result<AgentPluginsResult>>
@@ -1174,7 +1175,7 @@ export const useAgentsStore = create<AgentsState>((set, get) => ({
     const connection = sharedProtocolClient.getConnectionSnapshot()
     const currentGen = generation
 
-    set((state) => {
+    if (!options?.quiet) set((state) => {
       const prev = state.pluginsByHost[key]
       return {
         pluginsByHost: {
@@ -1189,14 +1190,16 @@ export const useAgentsStore = create<AgentsState>((set, get) => ({
       }
     })
 
-    const action = options?.reload ? 'reload' : 'list'
+    const action = options?.reload ? 'reload' as const : 'list' as const
+    const params = options?.quiet && get().pluginsByHost[key]?.snapshot?.transfers
+      ? { action, progressOnly: true as const } : { action }
     const res = key
       ? await sharedProtocolClient.callHost<AgentPluginsResult>(
           key,
           RPC_METHOD.AGENT_PLUGINS,
-          { action }
+          params
         )
-      : await sharedProtocolClient.request('agent.plugins', { action })
+      : await sharedProtocolClient.request('agent.plugins', params)
 
     if (
       currentGen !== generation ||
@@ -1274,10 +1277,18 @@ export const useAgentsStore = create<AgentsState>((set, get) => ({
       action: 'checkUpdates' as const,
       ...(registryUrl ? { registryUrl } : {})
     }
+    const connection = sharedProtocolClient.getConnectionSnapshot()
+    const gen = generation
+    const request = (pluginRequestsByHost.get(host) ?? 0) + 1
+    pluginRequestsByHost.set(host, request)
     const res = host
-      ? await sharedProtocolClient.callHost<AgentPluginsResult>(host, 'agent.plugins', input, 30_000)
-      : await sharedProtocolClient.call<AgentPluginsResult>(RPC_METHOD.AGENT_PLUGINS, input, 30_000)
-    if (res.ok)
+      ? await sharedProtocolClient.callHost<AgentPluginsResult>(host, 'agent.plugins', input, ONLINE_PLUGIN_RPC_TIMEOUT_MS)
+      : await sharedProtocolClient.call<AgentPluginsResult>(RPC_METHOD.AGENT_PLUGINS, input, ONLINE_PLUGIN_RPC_TIMEOUT_MS)
+    if (gen !== generation || connection !== sharedProtocolClient.getConnectionSnapshot()) return res
+    if (pluginRequestsByHost.get(host) !== request) {
+      // Another task or poll raced this snapshot. Read the authoritative combined state.
+      await get().loadPlugins(host, { quiet: true })
+    } else if (res.ok)
       set((state) => ({
         ...(!host ? { catalog: res.value.catalog } : {}),
         pluginsByHost: {
@@ -1306,10 +1317,18 @@ export const useAgentsStore = create<AgentsState>((set, get) => ({
       expectedPackage: { version: entry.remoteVersion, sha256: entry.sha256, downloadUrl: entry.downloadUrl },
       ...(registryUrl ? { registryUrl } : {})
     }
+    const connection = sharedProtocolClient.getConnectionSnapshot()
+    const gen = generation
+    const request = (pluginRequestsByHost.get(host) ?? 0) + 1
+    pluginRequestsByHost.set(host, request)
     const res = host
-      ? await sharedProtocolClient.callHost<AgentPluginsResult>(host, 'agent.plugins', input, 30_000)
-      : await sharedProtocolClient.call<AgentPluginsResult>(RPC_METHOD.AGENT_PLUGINS, input, 30_000)
-    if (res.ok)
+      ? await sharedProtocolClient.callHost<AgentPluginsResult>(host, 'agent.plugins', input, ONLINE_PLUGIN_RPC_TIMEOUT_MS)
+      : await sharedProtocolClient.call<AgentPluginsResult>(RPC_METHOD.AGENT_PLUGINS, input, ONLINE_PLUGIN_RPC_TIMEOUT_MS)
+    if (gen !== generation || connection !== sharedProtocolClient.getConnectionSnapshot()) return res
+    if (pluginRequestsByHost.get(host) !== request) {
+      // Another task or poll raced this snapshot. Read the authoritative combined state.
+      await get().loadPlugins(host, { quiet: true })
+    } else if (res.ok)
       set((state) => ({
         ...(!host ? { catalog: res.value.catalog } : {}),
         pluginsByHost: {

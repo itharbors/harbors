@@ -1,4 +1,3 @@
-import { generateKeyPairSync } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -6,11 +5,8 @@ import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   BUILTIN_AGENT_KINDS,
-  buildUnsignedAgentsIndexPayload,
   DEFAULT_ONLINE_AGENTS_INDEX_URL,
-  DEFAULT_ONLINE_AGENTS_INDEX_URLS,
   extractCliSemver,
-  FALLBACK_ONLINE_AGENTS_INDEX_URL,
   matchCliCompatibilityProfile,
   normalizeCliSemver,
   satisfiesCliSemverRange,
@@ -25,7 +21,6 @@ import {
   createAgentRegistry,
   decodeHarborAgentPackage,
   fetchVerifiedAgentsIndex,
-  signAgentPayloadEd25519
 } from '../../../../agent-adapters/index.js'
 import {
   fetchAndVerifyOnlineIndexLocal,
@@ -60,7 +55,7 @@ afterEach(async () => {
   }
 })
 
-describe('Module 1: Independent plugin versions, dual-source online index fallback, & cliCompatibility routing', () => {
+describe('Module 1: Independent plugin versions, online index retries, & cliCompatibility routing', () => {
   it('decouples built-in adapter.json versions from bumpVersion while validating SemVer independently', async () => {
     const syntheticRoot = await makeTempDir('hb-bump-decoupled-')
 
@@ -148,110 +143,19 @@ describe('Module 1: Independent plugin versions, dual-source online index fallba
     }
   })
 
-  it('automatically falls back from GitHub Pages to GitHub Release rolling tag with Ed25519 signature verification in both daemon and CLI', async () => {
-    const kp = generateKeyPairSync('ed25519')
-    const privPem = kp.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
-    const pubPem = kp.publicKey.export({ type: 'spki', format: 'pem' }).toString()
-    process.env.HARBOR_AGENT_PLUGIN_PUBLIC_KEYS = pubPem
-
-    const unsignedIndex = buildUnsignedAgentsIndexPayload({
-      generatedAt: '2026-12-26T00:00:00.000Z',
-      plugins: [
-        {
-          id: 'codex',
-          displayName: 'Codex CLI',
-          description: 'OpenAI Codex coding agent',
-          version: '0.1.0',
-          adapterApiVersion: '1.0',
-          driver: 'custom',
-          downloadUrl:
-            'https://github.com/itharbors/harbors/releases/download/agent-plugins/codex-0.1.0.harbor-agent',
-          sha256: 'a'.repeat(64),
-          size: 4096
-        }
-      ]
-    })
-    const signedIndexJson = JSON.stringify({
-      ...unsignedIndex,
-      signature: signAgentPayloadEd25519(unsignedIndex, privPem)
-    })
-
-    expect(DEFAULT_ONLINE_AGENTS_INDEX_URLS).toEqual([
-      DEFAULT_ONLINE_AGENTS_INDEX_URL,
-      FALLBACK_ONLINE_AGENTS_INDEX_URL
-    ])
-
-    // 1. Primary 404 -> falls back to GitHub Release rolling tag and verifies signature
-    const requestedUrls: string[] = []
-    const fallbackFetch: typeof fetch = async (input) => {
-      const href = input instanceof URL ? input.href : String(input)
-      requestedUrls.push(href)
-      if (href === DEFAULT_ONLINE_AGENTS_INDEX_URL) {
-        return new Response('Not Found', { status: 404 })
+  it('retries the same GitHub release URL in the daemon and CLI', async () => {
+    for (const cli of [false, true]) {
+      const urls: string[] = []
+      const fetchImpl: typeof fetch = async url => {
+        urls.push(String(url))
+        if (urls.length === 1) return new Response(null, { status: 503 })
+        return Response.json({ format: 'harbor-agents-index-v1', plugins: [] })
       }
-      if (href === FALLBACK_ONLINE_AGENTS_INDEX_URL) {
-        return new Response(signedIndexJson, {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' }
-        })
-      }
-      return new Response('Unexpected URL', { status: 500 })
+      const result = cli ? await fetchAndVerifyOnlineIndexLocal(undefined, fetchImpl)
+        : await fetchVerifiedAgentsIndex({ fetchImpl })
+      expect(result.ok).toBe(true)
+      expect(urls).toEqual([DEFAULT_ONLINE_AGENTS_INDEX_URL, DEFAULT_ONLINE_AGENTS_INDEX_URL])
     }
-
-    const daemonRes = await fetchVerifiedAgentsIndex({ fetchImpl: fallbackFetch })
-    expect(daemonRes.ok).toBe(true)
-    if (daemonRes.ok) {
-      expect(daemonRes.value.registryUrl).toBe(FALLBACK_ONLINE_AGENTS_INDEX_URL)
-      expect(daemonRes.value.index.plugins[0]?.id).toBe('codex')
-    }
-    expect(requestedUrls).toEqual([
-      DEFAULT_ONLINE_AGENTS_INDEX_URL,
-      FALLBACK_ONLINE_AGENTS_INDEX_URL
-    ])
-
-    requestedUrls.length = 0
-    const cliRes = await fetchAndVerifyOnlineIndexLocal(undefined, fallbackFetch)
-    expect(cliRes.ok).toBe(true)
-    if (cliRes.ok) {
-      expect(cliRes.registryUrl).toBe(FALLBACK_ONLINE_AGENTS_INDEX_URL)
-      expect(cliRes.index.plugins[0]?.version).toBe('0.1.0')
-    }
-    expect(requestedUrls).toEqual([
-      DEFAULT_ONLINE_AGENTS_INDEX_URL,
-      FALLBACK_ONLINE_AGENTS_INDEX_URL
-    ])
-
-    // 2. Primary 200 with tampered signature MUST fail closed (UNAUTHORIZED) without falling back
-    const rogueKp = generateKeyPairSync('ed25519')
-    const roguePriv = rogueKp.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
-    const rogueJson = JSON.stringify({
-      ...unsignedIndex,
-      signature: signAgentPayloadEd25519(unsignedIndex, roguePriv)
-    })
-    const tamperedCalls: string[] = []
-    const tamperedFetch: typeof fetch = async (input) => {
-      const href = input instanceof URL ? input.href : String(input)
-      tamperedCalls.push(href)
-      return new Response(rogueJson, { status: 200 })
-    }
-    const tamperedRes = await fetchVerifiedAgentsIndex({ fetchImpl: tamperedFetch })
-    expect(tamperedRes.ok).toBe(false)
-    if (!tamperedRes.ok) {
-      expect(tamperedRes.error.code).toBe('UNAUTHORIZED')
-    }
-    expect(tamperedCalls).toEqual([DEFAULT_ONLINE_AGENTS_INDEX_URL])
-
-    // 3. Explicit custom registryUrl returning 404 MUST NOT silently fall back to default mirrors
-    const explicitCalls: string[] = []
-    const explicitRes = await fetchVerifiedAgentsIndex({
-      registryUrl: 'https://plugins.enterprise.example/agents-index.json',
-      fetchImpl: async (input) => {
-        explicitCalls.push(input instanceof URL ? input.href : String(input))
-        return new Response('Not Found', { status: 404 })
-      }
-    })
-    expect(explicitRes.ok).toBe(false)
-    expect(explicitCalls).toEqual(['https://plugins.enterprise.example/agents-index.json'])
   })
 
   it('normalizes pre-release CLI versions, evaluates SemVer ranges, caches probeCliVersion with mtime invalidation, and exposes catalog compatibility profiles', async () => {
@@ -370,26 +274,19 @@ process.stdout.write(${JSON.stringify(`codex-cli ${ver}\n`)});
     const wsDir = path.join(root, 'ws')
     await mkdir(wsDir, { recursive: true })
 
-    const kp = generateKeyPairSync('ed25519')
-    const privPem = kp.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
-    const pubPem = kp.publicKey.export({ type: 'spki', format: 'pem' }).toString()
 
     // Omit `version` override so packOnlineAgents reads each adapter.json's own "0.1.0"
     const packed = await packOnlineAgents({
       rootDir: process.cwd(),
       outDir,
       plugin: 'all',
-      privateKeyPem: privPem
     })
 
     expect(packed.packages).toHaveLength(5)
     for (const pkg of packed.packages) {
       expect(pkg.version).toBe('0.1.0')
       expect(existsSync(pkg.outPath)).toBe(true)
-      const decoded = decodeHarborAgentPackage(await readFile(pkg.outPath), {
-        requireSignature: true,
-        trustedPublicKeyPems: [pubPem]
-      })
+      const decoded = decodeHarborAgentPackage(await readFile(pkg.outPath))
       expect(decoded.ok).toBe(true)
       if (decoded.ok && ['codex', 'claude', 'antigravity'].includes(pkg.id)) {
         expect(decoded.value.manifest.cliCompatibility?.profiles.length).toBeGreaterThanOrEqual(2)
@@ -401,7 +298,6 @@ process.stdout.write(${JSON.stringify(`codex-cli ${ver}\n`)});
       registry,
       agentsDir,
       pluginDataRootDir: dataRootDir,
-      onlineTrustedPublicKeys: [pubPem],
       importModule: nativeEsmImport
     })
 

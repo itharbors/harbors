@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { createPrivateKey, createPublicKey } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { builtinModules } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
@@ -9,7 +8,7 @@ import * as esbuild from 'esbuild'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const DEFAULT_REPO_ROOT = resolve(__dirname, '..')
-export const DEFAULT_ONLINE_PLUGINS_BASE_URL = 'https://itharbors.github.io/plugins'
+export const DEFAULT_ONLINE_PLUGINS_BASE_URL = 'https://github.com/itharbors/harbors/releases/download/agent-plugins'
 
 export const BUILTIN_ADAPTER_DIRS = Object.freeze({
   antigravity: 'agent-adapters/antigravity-adapter',
@@ -49,31 +48,8 @@ async function loadHarborModules() {
   return cachedModulesPromise
 }
 
-function resolvePrivateKeyPem(options) {
-  if (options.privateKeyPem && String(options.privateKeyPem).trim()) {
-    return normalizePemOrBase64Key(String(options.privateKeyPem))
-  }
-  if (options.privateKeyPath) {
-    return normalizePemOrBase64Key(readFileSync(resolve(options.privateKeyPath), 'utf8'))
-  }
-  if (process.env.HARBOR_RELEASE_ED25519_KEY && process.env.HARBOR_RELEASE_ED25519_KEY.trim()) {
-    return normalizePemOrBase64Key(process.env.HARBOR_RELEASE_ED25519_KEY)
-  }
-  throw new Error(
-    'Ed25519 signing private key is required (--private-key <path> or HARBOR_RELEASE_ED25519_KEY)'
-  )
-}
-
-function normalizePemOrBase64Key(raw) {
-  const trimmed = raw.trim()
-  if (trimmed.includes('BEGIN PRIVATE KEY')) {
-    return trimmed + '\n'
-  }
-  return Buffer.from(trimmed, 'base64').toString('utf8').trim() + '\n'
-}
-
 export async function packSingleBuiltinAdapter(input) {
-  const { rootDir, adapterRelDir, versionOverride, privateKeyPem, baseUrl } = input
+  const { rootDir, adapterRelDir, versionOverride, baseUrl } = input
   const { contracts, adapters } = await loadHarborModules()
   const adapterDir = resolve(rootDir, adapterRelDir)
   const manifestPath = join(adapterDir, 'adapter.json')
@@ -142,7 +118,6 @@ export async function packSingleBuiltinAdapter(input) {
   const encoded = adapters.encodeHarborAgentPackage({
     manifest,
     bundle,
-    privateKeyPem
   })
   if (!encoded.ok) {
     throw new Error(`Failed to encode .harbor-agent for "${manifest.id}": ${encoded.error.message}`)
@@ -186,14 +161,6 @@ export async function packOnlineAgents(options = {}) {
   const rootDir = resolve(options.rootDir ?? DEFAULT_REPO_ROOT)
   const outDir = resolve(options.outDir ?? join(rootDir, 'dist-plugins'))
   const baseUrl = String(options.baseUrl ?? DEFAULT_ONLINE_PLUGINS_BASE_URL).replace(/\/+$/, '')
-  const privateKeyPem = resolvePrivateKeyPem(options)
-  const privKey = createPrivateKey(privateKeyPem)
-  if (privKey.asymmetricKeyType !== 'ed25519') {
-    throw new Error('Agent plugin signing key must be Ed25519')
-  }
-  const pubKey = createPublicKey(privKey)
-  const publicKeyPem = pubKey.export({ type: 'spki', format: 'pem' }).toString()
-  const keyFingerprint = adapters.computeEd25519KeyFingerprint(pubKey)
 
   const targetPlugin = options.plugin ? String(options.plugin).trim() : 'all'
   const selectedIds =
@@ -234,24 +201,6 @@ export async function packOnlineAgents(options = {}) {
       )
     }
     const existingIndex = parsedExisting.data
-    const unsignedExisting = contracts.buildUnsignedAgentsIndexPayload({
-      generatedAt: existingIndex.generatedAt,
-      plugins: existingIndex.plugins
-    })
-    const trustedPems = [
-      publicKeyPem,
-      ...(Array.isArray(options.trustedPublicKeyPems) ? options.trustedPublicKeyPems : [])
-    ]
-    const verifiedExisting = adapters.verifyAgentPayloadEd25519(
-      unsignedExisting,
-      existingIndex.signature,
-      trustedPems
-    )
-    if (!verifiedExisting.ok) {
-      throw new Error(
-        `Existing agents-index.json failed Ed25519 signature verification: ${verifiedExisting.error.message}`
-      )
-    }
     for (const entry of existingIndex.plugins) {
       existingEntriesById.set(entry.id, entry)
     }
@@ -265,7 +214,6 @@ export async function packOnlineAgents(options = {}) {
       rootDir,
       adapterRelDir: BUILTIN_ADAPTER_DIRS[id],
       versionOverride: options.version,
-      privateKeyPem,
       baseUrl
     })
     const outPath = join(outDir, packed.fileName)
@@ -287,16 +235,7 @@ export async function packOnlineAgents(options = {}) {
   ]
   const plugins = orderedIds.map((id) => existingEntriesById.get(id))
   const generatedAt = options.generatedAt ?? new Date().toISOString()
-
-  const unsignedIndex = contracts.buildUnsignedAgentsIndexPayload({
-    generatedAt,
-    plugins
-  })
-  const indexSignature = adapters.signAgentPayloadEd25519(unsignedIndex, privateKeyPem)
-  const index = {
-    ...unsignedIndex,
-    signature: indexSignature
-  }
+  const index = { format: contracts.HARBOR_AGENTS_INDEX_FORMAT, generatedAt, plugins }
 
   const verifiedOutput = contracts.AgentsIndexV1Schema.safeParse(index)
   if (!verifiedOutput.success) {
@@ -318,8 +257,6 @@ export async function packOnlineAgents(options = {}) {
     indexPath,
     index,
     packages: packedPackages,
-    keyFingerprint,
-    publicKeyPem
   }
 }
 
@@ -331,7 +268,6 @@ async function runCli() {
       plugin: { type: 'string' },
       version: { type: 'string' },
       'base-url': { type: 'string' },
-      'private-key': { type: 'string' },
       'existing-index': { type: 'string' }
     }
   })
@@ -342,12 +278,11 @@ async function runCli() {
     plugin: values.plugin ?? 'all',
     version: values.version,
     baseUrl: values['base-url'],
-    privateKeyPath: values['private-key'],
     existingIndexPath: values['existing-index']
   })
 
   console.log(
-    `Packed ${result.packages.length} agent package(s) -> ${result.outDir} (index: ${result.indexPath}, keyFingerprint: ${result.keyFingerprint})`
+    `Packed ${result.packages.length} agent package(s) -> ${result.outDir} (index: ${result.indexPath})`
   )
   for (const pkg of result.packages) {
     console.log(`  • ${pkg.fileName} (${pkg.size} bytes, sha256=${pkg.sha256})`)

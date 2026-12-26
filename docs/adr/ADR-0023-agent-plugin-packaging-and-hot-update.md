@@ -32,7 +32,7 @@
 
 1. **`HarborAgentPackageV1`（`<id>-<version>.harbor-agent`）**：采用 `node:zlib` Gzip 压缩的 UTF-8 JSON 单文件（压缩上限 `2 MiB` 以保证 Base64 编码后安全低于 Hub / Peer E2EE `4 MiB` 帧上限，解压上限 `16 MiB` 防解压炸弹）：
    `{ format: "harbor-agent-v1", manifest, bundle?, sha256, signature? }`。
-   本地打包（`harbor agent pack`）与本地/跨机全信任传包安装（`installPackage`）校验内容 `sha256` 但不强制要求签名；线上更新通道（`checkUpdates` / `installOnline`）**强制校验官方发布公钥环（Official Ed25519 Keyring）的规范化 JSON 数字签名**。
+   本地和在线安装均校验包内内容 SHA-256。在线安装还校验索引中对应版本的压缩文件大小和 SHA-256。新包和索引均不签名，旧产物中的签名字段只用于格式兼容。来源可信度依赖 HTTPS 和发布仓库的访问控制。
 2. **内置 5 大引擎同构化与零缓存覆盖/恢复**：
    - `antigravity`、`codex`、`claude`、`acp`、`generic` 全部补齐 `adapter.json` 与 `createAdapter(ctx)` 导出；各内置插件从自身 `adapter.json` 读取独立 SemVer 版本号（与宿主 `bump-version.mjs` 版本号解耦，允许单插件独立发布补丁版本如 `0.1.1`），外部第三方插件打包时由 `esbuild` 拦截任何 `@harbor/*` 内部包导入。
    - **底层 CLI 分代兼容路由（`cliCompatibility` + `drivers/<profile>/` 物理隔离）**：清单支持可选 `cliCompatibility` 元数据（`recommended` 推荐区间与按从新到旧排序的 `profiles` 档位表）。各主力适配器内部将最新主力协议与历史旧版 CLI 协议物理拆分为独立 `internal/drivers/<profile>/` 子模块（如 `codex` 的 `app-server` / `legacy-exec`、`claude` 的 `modern-stream` / `legacy-stream`、`antigravity` 的 `acp-modern` / `acp-legacy`），运行时按探测到的本机 CLI 版本（含预发布后缀归一化与 `mtime` 缓存）自动路由，未来更高版本默认走最新主力驱动并在握手不支持时安全降级。
@@ -48,7 +48,7 @@
    - **`online idle` 会话**（无在途 Turn 且无待决审批）：适配器产出新 `generation` 时立即静默 `hibernate` 回收旧子进程，下一条消息自动用新版 Adapter 唤醒；
    - **`running` / `waiting_approval` 在途会话**：不断连、不杀进程，标记 `draining = true` 并凭自身句柄快照保留 `interrupt` 与可恢复退出语义，待当前 Turn 正常结束回到 `idle` 边界时立即自动 `hibernate` 切入新版；
    - **引用归零销毁**：旧版 `IAgentAdapter` 的活跃句柄与在途创建引用归零后调用 `await prevAdapter.dispose?.()`，并清理该 `kind` 的配额与命令缓存。
-3. **严守 `SEC-01` Zero-Egress 的按需在线热更与双源自动回退**：严禁任何启动自检或后台定时轮询外网；仅在用户显式点击工作台 `[检查线上更新]` / `[热更至 vX.Y.Z]` 或执行 `harbor agent update` 时，由后端 Daemon 按 HTTPS（`redirect: "manual"` 逐跳防回环/内网降级，仅初始回环测试源放行回环 `http:`）拉取 `<= 1 MiB` 的签名索引 `agents-index.json` 与 `<= 2 MiB` 的签名 `.harbor-agent` 包。未显式指定自定义 `registryUrl` / `HARBOR_AGENT_PLUGIN_REGISTRY_URL` 时，默认优先请求 `https://itharbors.github.io/plugins/agents-index.json`，若该静态站不可用（如 404 或网络不可达）则自动回退至同仓滚动 Release 资产 `https://github.com/itharbors/harbors/releases/download/agent-plugins/agents-index.json`（两处均强制通过同一套内置官方 Ed25519 公钥环验签，若返回内容验签失败则立即拒绝不回退），验签通过后原子热切换并向全端广播 `settings.changed`、`node.changed(topic: "catalog")` 与受影响会话的 `session.updated`。
+3. **按需在线热更**。仅在用户通过 Agents 或 CLI 主动检查或安装时请求 GitHub Releases 的滚动索引（上限 1 MiB）。允许显式指定来源。HTTPS 重定向逐跳校验，只有显式回环测试源允许回环 HTTP。临时网络故障时原地址重试一次。插件可并行下载，启用时串行原子替换，向工作台通知目录变更。进度由目标守护进程维护，关闭窗口不会取消任务。
 
 ---
 

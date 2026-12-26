@@ -104,6 +104,85 @@ afterEach(() => {
 })
 
 describe('harbor.agent AgentAdaptersPage & rejected Select warnings', () => {
+  it('shows list loading, permits parallel installs and restores real progress on reopen', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    const entries = ['one', 'two'].map(id => ({
+      id, displayName: id, description: id, localVersion: null, remoteVersion: '1.0.0',
+      adapterApiVersion: '1.0', status: 'available_install' as const,
+      downloadUrl: 'https://example.org/' + id, sha256: 'a'.repeat(64), size: 100
+    }))
+    const snapshot = { ...SAMPLE_SNAPSHOT, catalog: [], updates: entries, transfers: [] }
+    let finishList!: () => void
+    let first = true
+    vi.spyOn(sharedProtocolClient, 'request').mockImplementation(async method => {
+      if (method !== 'agent.plugins') return { ok: true, value: snapshot }
+      if (first) {
+        first = false
+        await new Promise<void>(resolve => { finishList = resolve })
+        return { ok: true, value: snapshot }
+      }
+      return { ok: true, value: { ...snapshot, transfers: [
+        { id: 'one', phase: 'downloading', received: 37, total: 100 },
+        { id: 'two', phase: 'installing' }
+      ] } }
+    })
+    const finish: Array<() => void> = []
+    const call = vi.spyOn(sharedProtocolClient, 'call').mockImplementation(() => new Promise(resolve => {
+      finish.push(() => resolve({ ok: true, value: snapshot }))
+    }))
+    const root = createRoot(document.body.appendChild(document.createElement('div')))
+    const page = <AgentAdaptersPage installOnly target="" close={() => {}} status={() => {}} />
+    try {
+      await act(async () => root.render(page))
+      expect(document.querySelector('.hb-agent-shop__spin')).toBeTruthy()
+      await act(async () => finishList())
+      const buttons = document.querySelectorAll<HTMLElement>('.hb-agent-shop__row v-button')
+      await act(async () => buttons[0]!.click())
+      expect(document.querySelector('.hb-agent-shop__row [role="status"]')).toBeTruthy()
+      await act(async () => buttons[1]!.click())
+      expect(call).toHaveBeenCalledTimes(2)
+      await act(async () => root.render(null))
+      await act(async () => root.render(page))
+      expect(document.querySelector('progress')?.value).toBe(37)
+      expect(document.querySelectorAll('.hb-agent-shop__row [role="status"]')).toHaveLength(2)
+    } finally {
+      act(() => root.unmount())
+      await act(async () => finish.forEach(done => done()))
+    }
+  })
+
+  it('checks only on request and pins the chosen online package in the install dialog', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    const empty = { ...SAMPLE_SNAPSHOT, catalog: [] }
+    vi.spyOn(sharedProtocolClient, 'request').mockResolvedValue({ ok: true, value: empty })
+    const entry = {
+      id: 'codex', displayName: 'Codex CLI', description: 'Online', localVersion: null,
+      remoteVersion: '0.1.0', adapterApiVersion: '1.0', status: 'available_install' as const,
+      downloadUrl: 'https://example.org/codex.harbor-agent', sha256: 'a'.repeat(64), size: 45
+    }
+    const call = vi.spyOn(sharedProtocolClient, 'call')
+      .mockResolvedValueOnce({ ok: true, value: { ...empty, updates: [entry] } })
+      .mockResolvedValueOnce({ ok: true, value: { ...SAMPLE_SNAPSHOT, installedPluginId: 'codex' } })
+    const onInstalled = vi.fn()
+    const root = createRoot(document.body.appendChild(document.createElement('div')))
+    try {
+      await act(async () => {
+        root.render(<AgentAdaptersPage installOnly onInstalled={onInstalled} target="" close={() => {}} status={() => {}} />)
+      })
+      expect(call).not.toHaveBeenCalled()
+      await act(async () => document.querySelector<HTMLElement>('.hb-agent-shop > v-button')!.click())
+      expect(call).toHaveBeenCalledWith('agent.plugins', { action: 'checkUpdates' }, 75000)
+      await act(async () => document.querySelector<HTMLElement>('.hb-agent-shop__row v-button')!.click())
+      expect(call).toHaveBeenCalledWith('agent.plugins', {
+        action: 'installOnline', pluginId: 'codex',
+        expectedPackage: { version: entry.remoteVersion, sha256: entry.sha256, downloadUrl: entry.downloadUrl }
+      }, 75000)
+      expect(onInstalled).toHaveBeenCalledWith(SAMPLE_SNAPSHOT.catalog[0])
+    } finally {
+      act(() => root.unmount())
+    }
+  })
+
   it('consumes unified target host without internal host dropdown, renders hot-updated built-in version badges, and requires secondary confirmation with optional purgeData', async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     const reqSpy = vi
@@ -187,74 +266,25 @@ describe('harbor.agent AgentAdaptersPage & rejected Select warnings', () => {
     }
   })
 
-  it('supports .harbor-agent package upload via installPackage and explicit online update check + one-click hot-update', async () => {
+  it('supports .harbor-agent package upload via installPackage', async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     vi.spyOn(sharedProtocolClient, 'request').mockResolvedValue({
       ok: true,
       value: SAMPLE_SNAPSHOT
     })
 
+    const onInstalled = vi.fn()
     const installPkgSpy = vi
       .spyOn(useAgentsStore.getState(), 'installPluginPackage')
-      .mockResolvedValue({ ok: true, value: SAMPLE_SNAPSHOT })
-
-    const snapshotWithUpdates: AgentPluginsResult = {
-      ...SAMPLE_SNAPSHOT,
-      updates: [
-        {
-          id: 'claude',
-          displayName: 'Claude Code',
-          description: 'Claude update',
-          localVersion: '0.1.0',
-          remoteVersion: '0.2.0',
-          adapterApiVersion: '1.0',
-          downloadUrl: 'https://itharbors.github.io/plugins/claude-0.2.0.harbor-agent',
-          sha256: 'a'.repeat(64),
-          size: 2048,
-          status: 'update_available'
-        },
-        {
-          id: 'codex',
-          displayName: 'Codex CLI',
-          description: 'Requires newer host',
-          localVersion: '0.1.6',
-          remoteVersion: '2.0.0',
-          adapterApiVersion: '2.0',
-          downloadUrl: 'https://itharbors.github.io/plugins/codex-2.0.0.harbor-agent',
-          sha256: 'b'.repeat(64),
-          size: 4096,
-          status: 'incompatible_host_too_old',
-          message: 'Requires Harbors >= 2.0.0'
-        }
-      ]
-    }
-
-    const checkUpdatesSpy = vi
-      .spyOn(useAgentsStore.getState(), 'checkPluginUpdates')
-      .mockImplementation(async () => {
-        useAgentsStore.setState((s) => ({
-          pluginsByHost: {
-            ...s.pluginsByHost,
-            '': { snapshot: snapshotWithUpdates, loading: false, error: null, fetchedAtMs: Date.now() }
-          }
-        }))
-        return { ok: true, value: snapshotWithUpdates }
-      })
-
-    const installOnlineSpy = vi
-      .spyOn(useAgentsStore.getState(), 'installOnlinePlugin')
-      .mockResolvedValue({ ok: true, value: snapshotWithUpdates })
+      .mockResolvedValue({ ok: true, value: { ...SAMPLE_SNAPSHOT, installedPluginId: 'codex' } })
 
     const root = createRoot(document.body.appendChild(document.createElement('div')))
     try {
       await act(async () => {
-        root.render(<AgentAdaptersPage target="" close={() => {}} status={() => {}} />)
+        root.render(<AgentAdaptersPage onInstalled={onInstalled} target="" close={() => {}} status={() => {}} />)
       })
 
-      // Zero-Egress: checkPluginUpdates MUST NOT be called automatically on mount!
-      expect(checkUpdatesSpy).not.toHaveBeenCalled()
-
-      // 1. Upload .harbor-agent package via hidden file input
+      // Upload .harbor-agent package via hidden file input
       const fileInput = document.querySelector<HTMLInputElement>('input[type="file"]')!
       expect(fileInput).not.toBeNull()
       const pkgBytes = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 0xaa, 0xbb])
@@ -268,27 +298,7 @@ describe('harbor.agent AgentAdaptersPage & rejected Select warnings', () => {
           expect(installPkgSpy).toHaveBeenCalledWith(Buffer.from(pkgBytes).toString('base64'), '')
         })
       })
-
-      // 2. Click [Check online updates] -> renders [Hot-update to v0.2.0] on Claude & host upgrade warning on Codex
-      const checkBtn = [...document.querySelectorAll<HTMLButtonElement>(':is(button, v-button)')].find((b) =>
-        b.textContent?.includes(t('prefs.adaptersCheckUpdates'))
-      )!
-      await act(async () => checkBtn.click())
-      expect(checkUpdatesSpy).toHaveBeenCalledWith('')
-
-      const afterCheckText = document.body.textContent ?? ''
-      expect(afterCheckText).toContain(t('prefs.adaptersHotUpdateTo', { version: '0.2.0' }))
-      expect(afterCheckText).toContain('Requires Harbors >= 2.0.0')
-
-      // 3. Bind the update to the exact package the user selected.
-      const hotUpdateBtn = [...document.querySelectorAll<HTMLButtonElement>(':is(button, v-button)')].find((b) =>
-        b.textContent?.includes(t('prefs.adaptersHotUpdateTo', { version: '0.2.0' }))
-      )!
-      await act(async () => hotUpdateBtn.click())
-      expect(installOnlineSpy).toHaveBeenCalledWith(expect.objectContaining({
-        id: 'claude', remoteVersion: '0.2.0', sha256: 'a'.repeat(64),
-        downloadUrl: 'https://itharbors.github.io/plugins/claude-0.2.0.harbor-agent'
-      }), '')
+      expect(onInstalled).toHaveBeenCalledWith(SAMPLE_SNAPSHOT.catalog[0])
     } finally {
       act(() => root.unmount())
     }
@@ -313,7 +323,6 @@ describe('harbor.agent AgentAdaptersPage & rejected Select warnings', () => {
       expect(text).toContain('NextGen Agent')
       expect(text).not.toContain(t('prefs.adaptersAddFolder'))
       expect(text).not.toContain(t('prefs.adaptersInstallPackage'))
-      expect(text).not.toContain(t('prefs.adaptersCheckUpdates'))
       expect(text).not.toContain(t('prefs.adaptersUnlink'))
     } finally {
       act(() => root.unmount())

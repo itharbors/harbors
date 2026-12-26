@@ -116,21 +116,7 @@ node scripts/verify-release-integrity.mjs \
 
 当上游 CLI（如 Codex、Claude Code、Antigravity）协议变更需要紧急热修适配器，而无需发布完整宿主双包时：
 
-1. **本地打包与签名验证**：
-   ```bash
-   pnpm --filter @harbor/agent-adapters... build
-   node scripts/pack-online-agents.mjs \
-     --plugin all \
-     --version X.Y.Z \
-     --base-url https://itharbors.github.io/plugins \
-     --private-key harbor-release-priv.pem \
-     --out-dir dist-plugins
-   ```
-   产出 `<id>-<version>.harbor-agent`（单文件 Gzip JSON，压缩上限 `2 MiB` + Ed25519 签名）与经 `HARBOR_RELEASE_ED25519_KEY` 签名的 `agents-index.json`（公钥指纹须匹配 `contracts/wire` 内置官方公钥环 `OFFICIAL_AGENT_PLUGIN_PUBLIC_KEY_PEM`）。单引擎增量打包传入 `--existing-index <prev-agents-index.json>` 时，脚本会强制先校验 `AgentsIndexV1Schema` 与旧索引的官方 Ed25519 数字签名，验签通过后才会合并其它引擎条目并重签新索引。
-2. **CI 发布与滚动索引同步（`.github/workflows/plugin-release.yml`）**：
-   - **Tag 触发**：在 `upstream` 推送 `plugin-vX.Y.Z`（全部 5 个内置引擎，首次初始化索引必用 `all`）或 `plugin-<id>-vX.Y.Z`（单个引擎热修，如 `plugin-codex-v0.1.2`）：
-     - 自动跑通 `pnpm check` 门禁；
-     - 当 `PLUGIN != 'all'` 时自动从固定滚动 Release tag `agent-plugins`（或现网静态站 `https://itharbors.github.io/plugins/agents-index.json`）拉取旧 `agents-index.json` 并经 `--existing-index` 验签合并，杜绝单引擎发布覆盖丢失其余引擎条目；
-     - 发布不可变版本 Release `$TAG`，同时（非预发布版本）将合并后的 `agents-index.json` 与 `.harbor-agent` 自动同步至滚动 Release tag `agent-plugins`（若使用 `itharbors.github.io/plugins` 静态站托管默认源，将 `agent-plugins` 资产同步至静态站目录即可）。
-   - **手动演练（`workflow_dispatch`）**：在 Actions 选择 `Agent Plugin Release`，指定 `plugin`（`all` 或单个引擎 ID）、可选 `version`（留空且指定单插件时自动读取该插件 `adapter.json` 的 `version`；`all` 留空时各自读取对应 `adapter.json` 版本）、`base_url` 及可选 `existing_index_url` 生成签名 Artifact。
-3. **双源索引自动回退与客户端按需零重启升级**：客户端默认优先请求 `https://itharbors.github.io/plugins/agents-index.json`，不可用时自动回退至同仓滚动 Release 资产 `https://github.com/itharbors/harbors/releases/download/agent-plugins/agents-index.json`（无需跨仓 PAT 即可开箱上线，双源统一强制校验官方 Ed25519 公钥环签名）。用户在「设置 → Agent → Agent 适配器」点击 `[检查线上更新]` → `[热更至 vX.Y.Z]`，或执行 `harbor agent update [id]`，即可免重启平滑升级（空闲会话即刻休眠切新版，运行中会话答完当前轮次后自动排空切换；随时可一键恢复编译期内置基线）。
+1. **本地打包**。运行 `pnpm pack:agents --plugin all --out-dir dist-plugins` 生成各插件的压缩包和 `agents-index.json`。索引按版本记录下载地址、文件大小和 SHA-256。可通过 `--plugin codex --existing-index <path>` 单独更新一个条目，合并前检查索引格式。只从可信来源获取旧索引。
+2. **发布与演练**。工作流支持 `plugin-<id>-vX.Y.Z` 和全量 `plugin-vX.Y.Z` 标签。单插件发布从 GitHub Releases 的 `agent-plugins` 读取已有索引，失败时停止。稳定版同步更新滚动索引，预发布版只发布对应标签。手动触发 Agent Plugin Release 仅生成演练产物。
+3. **兼容性**。新插件包与索引不签名。要求 Ed25519 签名的旧宿主无法在线安装新包，应先升级宿主，再发布首份无签名索引。宿主发布清单的签名流程保持不变。
+4. **验证**。在 Agents 中选择目标主机，打开「安装 Agent」并在线查找，或执行 `harbor agent update --check`。确认版本和下载地址符合预期，再安装并验证热加载。

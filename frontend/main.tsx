@@ -7,7 +7,8 @@ import * as workspaces from './state-workspaces/index.js'
 import { sessionView } from './plugin-api/index.js'
 import { StrictMode, Suspense, lazy, useContext } from 'react'
 import { createRoot } from 'react-dom/client'
-import { agentPlugin, usagePlugin } from './feature-agent/index.js'
+import { AgentInstallerContext } from './agent-ui/index.js'
+import { AgentManagementDialog, agentPlugin, usagePlugin } from './feature-agent/index.js'
 import { botPlugin } from './feature-bot/index.js'
 import { connectionPlugin, LanGate } from './feature-connection/index.js'
 import { settingsPlugin } from './feature-settings/index.js'
@@ -139,7 +140,9 @@ if (container) {
   createRoot(container).render(
     <StrictMode>
       <LanGate onReset={resetClientStores}>
-        <AppShell plugins={plugins} />
+        <AgentInstallerContext.Provider value={AgentManagementDialog}>
+          <AppShell plugins={plugins} />
+        </AgentInstallerContext.Provider>
       </LanGate>
     </StrictMode>
   )

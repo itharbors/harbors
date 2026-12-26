@@ -1144,19 +1144,6 @@
 .hb-memory-review label { cursor: pointer; }
 .hb-memory-review small { color: var(--text-muted); }
 
-.hb-agent-install {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  color: var(--text-secondary);
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
-.hb-agent-install details { width: 100%; }
-.hb-agent-install summary { cursor: pointer; }
-.hb-agent-install code { display: block; margin-block: 8px; }
-
 .hb-bot-page {
   display: flex;
   flex: 1;
@@ -1214,3 +1201,48 @@
 .hb-all-sessions__filters v-input { flex: 1 1 240px; min-width: 0; }
 .hb-all-sessions__row:hover { background: var(--bg-hover); }
 .hb-all-sessions ul { margin: 16px 0; padding: 0; }
+
+.hb-bot-fixed-host, .hb-bot-agent-link {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.hb-bot-fixed-host strong { font-weight: 500; color: var(--text-primary); }
+.hb-bot-agent-link { margin-top: -10px; font-size: var(--font-size-meta); }
+.hb-bot-agent-link v-button { margin-inline-start: auto; }
+.hb-create-bot .hb-agent-picker { max-height: none; overflow: visible; gap: 4px; }
+.hb-create-bot .hb-agent-option {
+  position: relative;
+  align-items: stretch;
+  padding: 8px 12px 8px 36px;
+  gap: 3px;
+  text-align: left;
+}
+.hb-create-bot .hb-agent-option[role=radio]::before {
+  position: absolute;
+  content: '';
+  left: 12px;
+  top: calc(50% - 7px);
+  width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+}
+.hb-create-bot .hb-agent-option[aria-checked=true]::before { border: 4px solid var(--accent); }
+.hb-create-bot .hb-agent-option--selected { box-shadow: none; }
+.hb-create-bot .hb-agent-option__desc { white-space: normal; overflow-wrap: anywhere; }
+.hb-create-bot .hb-bot-inherit-box { padding: 12px 14px; }
+.hb-create-bot .hb-bot-inherit-box__summary { color: var(--text-primary); font-weight: 500; }
+.hb-create-bot dl {
+  display: grid;
+  width: 100%;
+  margin: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr));
+  gap: 12px;
+}
+.hb-create-bot dt { color: var(--text-muted); }
+.hb-create-bot dd { margin: 4px 0 0; color: var(--text-primary); overflow-wrap: anywhere; }

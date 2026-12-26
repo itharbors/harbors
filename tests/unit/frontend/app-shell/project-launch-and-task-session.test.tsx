@@ -14,6 +14,8 @@ import {
   rememberProjectLaunch
 } from '../../../../frontend/app-shell/internal/project-launch.js'
 import { t } from '../../../../frontend/design-system/index.js'
+import { AgentManagementDialog } from '../../../../frontend/feature-agent/index.js'
+import { AgentInstallerContext } from '../../../../frontend/agent-ui/index.js'
 import { CreateBotModal } from '../../../../frontend/feature-bot/internal/BotModals.js'
 import { TaskCenter } from '../../../../frontend/feature-task/internal/TaskCenter.js'
 import { sharedProtocolClient } from '../../../../frontend/protocol-client/index.js'
@@ -113,6 +115,41 @@ describe('PR 2 project launch persistence, CreateBotModal zero-shadowing default
     expect(pluginPref.safetyMode).toBe('auto')
   })
 
+  it('keeps a Bot draft during Agent setup and blocks an unconfigured selection', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    const create = vi.spyOn(useBotsStore.getState(), 'createBot')
+    const root = createRoot(document.body.appendChild(document.createElement('div')))
+    try {
+      await act(async () => root.render(<AgentInstallerContext.Provider value={AgentManagementDialog}><CreateBotModal open preferred="acp"
+        structuredCatalog={[STRUCTURED_CATALOG[0]!, { ...STRUCTURED_CATALOG[1]!, kind: 'acp',
+          displayName: 'ACP Agent', installed: false, installHint: 'Provide an ACP-compatible CLI binary via Command Override' }]}
+        onClose={() => {}} onCreated={() => {}} /></AgentInstallerContext.Provider>))
+      const form = document.querySelector('.hb-create-bot')!
+      const name = form.querySelector<HTMLElementTagNameMap['v-input']>('#hb-bot-name')!
+      const input = name.shadowRoot!.querySelector('input')!
+      await act(async () => {
+        input.value = 'Review bot'
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      expect(form.querySelector('[aria-checked=true]')?.textContent).toContain('Claude Code')
+      await act(async () => form.querySelector<HTMLElement>('.hb-agent-option--uninstalled')!.click())
+      expect(form.querySelector('[type=submit]')?.hasAttribute('disabled')).toBe(true)
+      await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+      expect(create).not.toHaveBeenCalled()
+      await act(async () => form.querySelector<HTMLElement>('.hb-pref-actions v-button[type="button"]')!.click())
+      expect(document.querySelector('.hb-modal__title')?.textContent).toMatch(/安装 Agent|Install agent/)
+      expect(document.querySelector('.hb-modal .hb-agent-install')?.textContent).toContain(t('agent.configure'))
+      await act(async () => document.querySelector<HTMLElement>('.hb-modal__header-actions v-button')!.click())
+      expect(name.value).toBe('Review bot')
+      await act(async () => form.querySelector<HTMLElement>('.hb-agent-option')!.click())
+      expect(form.querySelector('[type=submit]')?.hasAttribute('disabled')).toBe(false)
+    } finally {
+      act(() => root.unmount())
+      create.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('submits CreateBotModal without shadowing overrides by default and supports full custom model + effort + safety overrides when customized', async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     const createBotSpy = vi.spyOn(useBotsStore.getState(), 'createBot').mockResolvedValue({
@@ -154,7 +191,8 @@ describe('PR 2 project launch persistence, CreateBotModal zero-shadowing default
       })
 
       // 1. Shows clear plugin inheritance summary and writes zero shadowing fields when uncustomized
-      expect(document.body.textContent).toContain('claude-sonnet-4-6 · high')
+      expect(document.querySelector('.hb-bot-inherit-box dl')?.textContent).toContain('claude-sonnet-4-6')
+      expect(document.querySelector('.hb-bot-inherit-box dl')?.textContent).toContain('high')
       const nameInput = document.querySelector<HTMLInputElement>('#hb-bot-name')!
       await act(async () => {
         const control = nameInput.shadowRoot?.querySelector('input') ?? nameInput

@@ -260,7 +260,7 @@ flowchart LR
 
 - 服务端的 [业务运行时](../../server/bootstrap/internal/business-runtime.ts) 按主机隔离内置 `task` 与 `bot` 模块的能力与后台作业，组合根提供唯一时钟，并通过 `config/business-v1.json` 持久化主机级启停开关。可信工作台与本机 CLI（`harbor daemon modules`）可管理目标主机启停，见[控制协议](../protocol/business-plugin-control.md)。
 - `frontend/main.tsx` 直接装配内置业务视图与共享状态；`AppShell` 根据目标主机 `daemon.plugins(status)` 与 WS 通知动态过滤激活的 `task` / `bot` 模块，停用后自动隐藏导航入口并停止轮询。
-- Agent 适配器的单文件打包（`.harbor-agent`）、零缓存落盘、内置覆盖/恢复与在线签名热更统一收敛在 `agent-adapters/` 与 `core/agent-supervisor`（详见 [ADR-0023](../adr/ADR-0023-agent-plugin-packaging-and-hot-update.md)）。上述边界均由 `pnpm check:arch` 检查。
+- Agent 适配器的单文件打包（`.harbor-agent`）、零缓存落盘、内置覆盖/恢复与在线热更统一收敛在 `agent-adapters/` 与 `core/agent-supervisor`（详见 [ADR-0023](../adr/ADR-0023-agent-plugin-packaging-and-hot-update.md)）。上述边界均由 `pnpm check:arch` 检查。
 
 ### 业务插件的执行事实和启动顺序
 

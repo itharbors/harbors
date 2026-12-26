@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -14,7 +14,7 @@ import { sharedProtocolClient as client } from '../../../../frontend/protocol-cl
 import { createEmptyAgentSession, useAgentsStore } from '../../../../frontend/state-agents/index.js'
 import { AgentChatPane } from '../../../../frontend/feature-agent-chat/index.js'
 import { WorkbenchHost } from '../../../../frontend/workbench/internal/host.js'
-import { delegationFixturePlugin } from '../../../e2e/delegation-fixture.js'
+import { delegationFixturePlugin, publishDelegationRelease } from '../../../e2e/delegation-fixture.js'
 import { writeTrustedSingleFilePlugin } from '../../../e2e/task-fixture.js'
 
 function unwrap<T>(result: Result<T>) {
@@ -105,7 +105,7 @@ it('unloads a chat view, finishes in the background and restores the draft separ
   client.disconnect()
   useAgentsStore.getState().reset()
   expect(unwrap(await cli.call<SessionRecord>(RPC_METHOD.SESSION_GET, { sessionId })).status).toBe('running')
-  await writeFile(join(harborHome, 'release.flag'), 'done')
+  await publishDelegationRelease(join(harborHome, 'release.flag'), 'done')
   const summary = unwrap(await cli.call<{ assistantReply: string }>(RPC_METHOD.AGENT_WAIT_TURN, {
     sessionId, afterSeq: 0, timeoutMs: 5000
   }))

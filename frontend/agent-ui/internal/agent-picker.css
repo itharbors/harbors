@@ -89,3 +89,16 @@
 @media (prefers-reduced-motion: reduce) {
   .hb-agent-option { transition: none; }
 }
+
+.hb-agent-install {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.hb-agent-install details { width: 100%; }
+.hb-agent-install summary { cursor: pointer; }
+.hb-agent-install code, .hb-agent-install p { display: block; margin-block: 8px; }

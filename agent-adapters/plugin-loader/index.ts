@@ -21,22 +21,13 @@ export {
 export {
   assertSafeRegistryUrl,
   computeBufferSha256,
-  computeEd25519KeyFingerprint,
   computeHarborAgentPackageContentSha256,
   decodeHarborAgentPackage,
-  DEFAULT_ONLINE_AGENTS_INDEX_URL,
-  DEFAULT_ONLINE_AGENTS_INDEX_URLS,
   downloadVerifiedOnlinePackage,
   encodeHarborAgentPackage,
-  evaluateOnlineAgentUpdates,
-  FALLBACK_ONLINE_AGENTS_INDEX_URL,
   fetchBoundedBytes,
   fetchVerifiedAgentsIndex,
   installHarborAgentPackageToDirectory,
-  resolveOfficialAgentKeyring,
-  resolveOnlineRegistryCandidateUrls,
   resolveOnlineRegistryUrl,
-  signAgentPayloadEd25519,
-  verifyAgentPayloadEd25519,
   type FetchBoundedBytesOptions
 } from './internal/package-format.js'

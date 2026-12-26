@@ -1330,7 +1330,7 @@ export async function startHarborDaemon(
     manageAgentPlugins: async (params, canManageLocal) => {
       const action = params.action ?? 'list'
       if (action === 'list') {
-        return { ok: true, value: await agentPluginManager.snapshot(canManageLocal) }
+        return { ok: true, value: await agentPluginManager.snapshot(canManageLocal, params.progressOnly) }
       }
       if (action === 'reload') {
         const snap = await agentPluginManager.reloadSnapshot(canManageLocal)

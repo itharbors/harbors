@@ -18,10 +18,7 @@ export interface PackOnlineAgentsOptions {
   readonly plugin?: string
   readonly version?: string
   readonly baseUrl?: string
-  readonly privateKeyPem?: string
-  readonly privateKeyPath?: string
   readonly existingIndexPath?: string
-  readonly trustedPublicKeyPems?: readonly string[]
   readonly generatedAt?: string
 }
 
@@ -45,22 +42,14 @@ export interface PackOnlineAgentsResult {
       readonly sha256: string
       readonly size: number
     }[]
-    readonly signature: {
-      readonly keyFingerprint: string
-      readonly alg: 'ed25519'
-      readonly sig: string
-    }
   }
   readonly packages: readonly PackedOnlinePackageInfo[]
-  readonly keyFingerprint: string
-  readonly publicKeyPem: string
 }
 
 export function packSingleBuiltinAdapter(input: {
   readonly rootDir: string
   readonly adapterRelDir: string
   readonly versionOverride?: string
-  readonly privateKeyPem: string
   readonly baseUrl?: string
 }): Promise<{
   readonly id: string

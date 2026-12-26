@@ -16,25 +16,26 @@ import {
   enginePermissionChoices,
   resolveDefaults,
   type AgentCatalogEntry,
-  type AgentPluginDiagnostic,
+  type PluginTransfer,
   type AgentPluginOnlineUpdateEntry,
+  type AgentPluginsResult,
+  type AgentPluginDiagnostic,
   type AgentPluginRejectReason,
   type DefaultsRow,
   type PermissionTier
 } from '@harbor/contracts'
-import { pickDefaultCatalogEntry, RunDefaultsForm } from '../../agent-ui/index.js'
+import { AgentInstall, type AgentInstallerProps, pickDefaultCatalogEntry, RunDefaultsForm } from '../../agent-ui/index.js'
 import {
-  connectForm, Badge,
+  connectForm, Badge, Modal, useUnloadProtection,
   Banner,
   CircleAlertIcon,
   ConfirmDialog,
   CopyButton,
   DownloadIcon,
   FolderIcon,
-  GlobeIcon,
   LinkIcon,
   PlusIcon,
-  RefreshIcon,
+  RefreshIcon, Tooltip, SearchIcon,
   RotateCcwIcon,
   SCOPE_ICON_KEYS,
   SCOPE_ICONS,
@@ -132,11 +133,44 @@ interface PendingRemoveTarget {
   readonly builtinVersion?: string
 }
 
+function isActive(task?: PluginTransfer) {
+  return !!task && task.phase !== 'done' && task.phase !== 'failed'
+}
+
+function TransferStatus({ task, zh }: { task: PluginTransfer; zh: boolean }) {
+  const percent = task.phase === 'downloading' && task.total
+    ? Math.min(100, Math.floor((task.received ?? 0) * 100 / task.total)) : undefined
+  const labels = {
+    checking: task.id ? (zh ? '正在检查版本' : 'Checking version') : (zh ? '正在查找插件' : 'Checking for plugins'),
+    retrying: zh ? '正在重试' : 'Retrying',
+    downloading: zh ? '正在下载' : 'Downloading',
+    verifying: zh ? '正在校验' : 'Verifying',
+    installing: zh ? '正在安装' : 'Installing',
+    failed: zh ? '安装失败' : 'Failed',
+    done: zh ? '已安装' : 'Installed'
+  }
+  return <span role="status" className="hb-agent-shop__status">
+    <RefreshIcon className="hb-agent-shop__spin" size={14} aria-hidden />
+    {labels[task.phase]}{percent !== undefined && ` ${percent}%`}
+    {percent !== undefined && <progress aria-label={labels.downloading} max={100} value={percent} />}
+  </span>
+}
+
 export function AgentAdaptersPage({
   target,
   status,
-  drafts
-}: SettingsPageProps & { drafts?: Map<string, DefaultsRow> }) {
+  drafts,
+  installOnly = false,
+  missingCli,
+  detailKind,
+  onInstalled
+}: SettingsPageProps & {
+  drafts?: Map<string, DefaultsRow>
+  installOnly?: boolean
+  missingCli?: AgentCatalogEntry
+  detailKind?: string
+  onInstalled?: AgentInstallerProps['onInstalled']
+}) {
   const { locale, t } = useI18n()
   const host = target
 
@@ -149,24 +183,23 @@ export function AgentAdaptersPage({
   const loadPlugins = useAgentsStore((s) => s.loadPlugins)
   const installPluginLink = useAgentsStore((s) => s.installPluginLink)
   const installPluginPackage = useAgentsStore((s) => s.installPluginPackage)
-  const checkPluginUpdates = useAgentsStore((s) => s.checkPluginUpdates)
-  const installOnlinePlugin = useAgentsStore((s) => s.installOnlinePlugin)
   const uninstallPlugin = useAgentsStore((s) => s.uninstallPlugin)
   const listDirectories = useWorkspacesStore((s) => s.listDirectories)
 
+  const [query, setQuery] = useState('')
+  const [localOpen, setLocalOpen] = useState(false)
+  const zh = locale === 'zh'
   const [showAddFolder, setShowAddFolder] = useState(false)
   const [folderPath, setFolderPath] = useState('')
   const [actionBusy, setActionBusy] = useState(false)
   const [installingPkg, setInstallingPkg] = useState(false)
-  const [checkingUpdates, setCheckingUpdates] = useState(false)
-  const [updatingPluginId, setUpdatingPluginId] = useState<string | null>(null)
   const [settingDefaultAgent, setSettingDefaultAgent] = useState<string | null>(null)
   const [expandedPlugins, setExpandedPlugins] = useState<ReadonlySet<string>>(() => new Set())
   const [expandedCompatKinds, setExpandedCompatKinds] = useState<ReadonlySet<string>>(() => new Set())
   const [formStatuses, setFormStatuses] = useState<
     Readonly<Record<string, { readonly dirty: boolean; readonly busy: boolean }>>
   >({})
-  const [checkedOnlineOnce, setCheckedOnlineOnce] = useState(false)
+  const [installNotice, setInstallNotice] = useState('')
   const [actionError, setActionError] = useState('')
   const [pendingRemove, setPendingRemove] = useState<PendingRemoveTarget | null>(null)
   const purgeId = useId()
@@ -188,6 +221,10 @@ export function AgentAdaptersPage({
   folderPathRef.current = folderPath
   const browseSeqRef = useRef(0)
   const actionSeqRef = useRef(0)
+  const onlineSeq = useRef(0)
+  const activeRequests = useRef(new Map<string, number>())
+  const multipleInstalls = useRef(false)
+  const [pending, setPending] = useState<ReadonlyMap<string, PluginTransfer>>(new Map())
 
   useEffect(() => {
     mountedRef.current = true
@@ -197,17 +234,20 @@ export function AgentAdaptersPage({
   }, [])
 
   useEffect(() => {
+    activeRequests.current.clear()
+    multipleInstalls.current = false
+    setPending(new Map())
     browseSeqRef.current += 1
     actionSeqRef.current += 1
     setActionBusy(false)
     setInstallingPkg(false)
-    setCheckingUpdates(false)
-    setUpdatingPluginId(null)
     setSettingDefaultAgent(null)
-    setExpandedPlugins(new Set())
+    setExpandedPlugins(new Set(detailKind ? [detailKind] : []))
     setExpandedCompatKinds(new Set())
     setFormStatuses({})
-    setCheckedOnlineOnce(false)
+    setQuery('')
+    setLocalOpen(false)
+    setInstallNotice('')
     setActionError('')
     setShowAddFolder(false)
     setBrowsing(false)
@@ -215,7 +255,7 @@ export function AgentAdaptersPage({
     setBrowseDir(null)
     setPendingRemove(null)
     setPurgeData(false)
-  }, [host])
+  }, [host, detailKind])
 
   const anyFormDirty = useMemo(() => {
     if (Object.values(formStatuses).some((item) => item.dirty)) return true
@@ -239,13 +279,13 @@ export function AgentAdaptersPage({
   useEffect(() => {
     status(
       anyFormDirty,
-      actionBusy || checkingUpdates || settingDefaultAgent !== null || anyFormBusy
+      actionBusy || settingDefaultAgent !== null || anyFormBusy
     )
-  }, [status, anyFormDirty, actionBusy, checkingUpdates, settingDefaultAgent, anyFormBusy])
+  }, [status, anyFormDirty, actionBusy, settingDefaultAgent, anyFormBusy, installOnly])
 
   useEffect(() => {
-    void loadPlugins(host)
-  }, [host, loadPlugins])
+    if (!installOnly) void loadPlugins(host)
+  }, [host, loadPlugins, installOnly])
 
   const snapshot = hostState?.snapshot ?? null
   const loading = hostState?.loading ?? false
@@ -257,7 +297,6 @@ export function AgentAdaptersPage({
     [catalog]
   )
   const rejected: readonly AgentPluginDiagnostic[] = snapshot?.rejected ?? []
-  const onlineUpdates: readonly AgentPluginOnlineUpdateEntry[] = snapshot?.updates ?? []
 
   const defaultsData = activeDefaults?.data
   const defaultsRows = useMemo(
@@ -335,27 +374,6 @@ export function AgentAdaptersPage({
     })
   }, [])
 
-  const updatesById = useMemo(() => {
-    const map = new Map<string, AgentPluginOnlineUpdateEntry>()
-    for (const item of onlineUpdates) {
-      map.set(item.id, item)
-    }
-    return map
-  }, [onlineUpdates])
-
-  const availableUpdateCount = useMemo(
-    () =>
-      onlineUpdates.filter(
-        (u) => u.status === 'update_available' || u.status === 'available_install'
-      ).length,
-    [onlineUpdates]
-  )
-
-  const uninstalledOnlineEntries = useMemo(() => {
-    const loadedIds = new Set(catalog.map((c) => c.kind))
-    return onlineUpdates.filter((u) => !loadedIds.has(u.id))
-  }, [catalog, onlineUpdates])
-
   const openDirectoryBrowser = async (targetPath?: string) => {
     const seq = ++browseSeqRef.current
     const activeHost = host
@@ -378,10 +396,24 @@ export function AgentAdaptersPage({
     }
   }
 
+  const installedRef = useRef(onInstalled)
+  installedRef.current = onInstalled
+  const notifyInstalled = (result: AgentPluginsResult, previous: readonly AgentCatalogEntry[]) => {
+    const entry = result.installedPluginId
+      ? result.catalog.find(item => item.kind === result.installedPluginId)
+      : result.catalog.find(item => !previous.some(old =>
+          old.kind === item.kind && old.version === item.version && old.pluginSource === item.pluginSource
+        ))
+    setInstallNotice(zh ? '插件安装成功' : 'Plugin installed')
+    if (entry) installedRef.current?.(entry)
+  }
+
   const handleMountFolder = async (event: FormEvent) => {
     event.preventDefault()
     const trimmed = folderPath.trim()
     if (!trimmed || actionBusy) return
+    setInstallNotice('')
+    const previous = catalog
     const seq = ++actionSeqRef.current
     const activeHost = host
     setActionError('')
@@ -396,6 +428,7 @@ export function AgentAdaptersPage({
     setFolderPath('')
     setBrowsing(false)
     setShowAddFolder(false)
+    notifyInstalled(res.value, previous)
   }
 
   const handlePackageFileSelected = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -406,6 +439,8 @@ export function AgentAdaptersPage({
       setActionError(t('prefs.adaptersPackageTooLarge'))
       return
     }
+    setInstallNotice('')
+    const previous = catalog
     const seq = ++actionSeqRef.current
     const activeHost = host
     setActionError('')
@@ -422,7 +457,7 @@ export function AgentAdaptersPage({
       }
       if (!res.ok) {
         setActionError(res.error.message)
-      }
+      } else notifyInstalled(res.value, previous)
     } catch (cause) {
       if (mountedRef.current && seq === actionSeqRef.current && hostRef.current === activeHost) {
         setActionError(cause instanceof Error ? cause.message : String(cause))
@@ -435,38 +470,19 @@ export function AgentAdaptersPage({
     }
   }
 
-  const handleCheckOnlineUpdates = async () => {
-    if (checkingUpdates || actionBusy) return
-    const seq = ++actionSeqRef.current
+  const shopSeqRef = useRef(0)
+  const refreshShop = useCallback(async (reload: boolean) => {
+    const seq = ++shopSeqRef.current
     const activeHost = host
-    setActionError('')
-    setCheckingUpdates(true)
-    const res = await checkPluginUpdates(activeHost)
-    if (!mountedRef.current || seq !== actionSeqRef.current || hostRef.current !== activeHost) return
-    setCheckingUpdates(false)
-    if (!res.ok) {
-      setActionError(res.error.message)
-      return
-    }
-    setCheckedOnlineOnce(true)
-  }
-
-  const handleInstallOnline = async (entry: AgentPluginOnlineUpdateEntry) => {
-    const pluginId = entry.id
-    if (!pluginId || actionBusy) return
-    const seq = ++actionSeqRef.current
-    const activeHost = host
-    setActionError('')
-    setActionBusy(true)
-    setUpdatingPluginId(pluginId)
-    const res = await installOnlinePlugin(entry, activeHost)
-    if (!mountedRef.current || seq !== actionSeqRef.current || hostRef.current !== activeHost) return
-    setUpdatingPluginId(null)
-    setActionBusy(false)
-    if (!res.ok) {
-      setActionError(res.error.message)
-    }
-  }
+    const valid = () => mountedRef.current && hostRef.current === activeHost && shopSeqRef.current === seq
+    await loadPlugins(activeHost, { reload })
+    if (!valid()) return
+  }, [host, loadPlugins])
+  useEffect(() => {
+    if (!installOnly) return
+    void refreshShop(false)
+    return () => { shopSeqRef.current++ }
+  }, [installOnly, refreshShop])
 
   const handleRemovePlugin = async (idOrPath: string, shouldPurgeData: boolean) => {
     if (!idOrPath || actionBusy) return
@@ -484,15 +500,160 @@ export function AgentAdaptersPage({
     }
   }
 
+  const tasks = new Map(snapshot?.transfers?.map(task => [task.id, task]))
+  for (const [id, task] of pending) {
+    if (!isActive(tasks.get(id))) tasks.set(id, task)
+  }
+  const checking = tasks.get('')
+  const syncing = [...tasks.values()].some(isActive)
+  useEffect(() => {
+    if (!installOnly || !syncing || !canManageLocal || loadError) return
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout>
+    const poll = async () => {
+      await useAgentsStore.getState().loadPlugins(host, { quiet: true })
+      if (!stopped) timer = setTimeout(poll, 500)
+    }
+    timer = setTimeout(poll, 300)
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+    }
+  }, [installOnly, host, syncing, canManageLocal, loadError])
+
+  const runOnline = async (entry?: AgentPluginOnlineUpdateEntry) => {
+    const id = entry?.id ?? ''
+    if (actionBusy || loading || !canManageLocal || activeRequests.current.has(id) || isActive(tasks.get(id))) return
+    const activeHost = host
+    const previous = catalog
+    const seq = ++onlineSeq.current
+    if (entry && [...tasks.values()].some(task => task.id && isActive(task))) multipleInstalls.current = true
+    activeRequests.current.set(id, seq)
+    setPending(prev => new Map(prev).set(id, { id, phase: 'checking' }))
+    setActionError('')
+    setInstallNotice('')
+    const store = useAgentsStore.getState()
+    const result = entry
+      ? await store.installOnlinePlugin(entry, activeHost)
+      : await store.checkPluginUpdates(activeHost)
+    if (!mountedRef.current || activeRequests.current.get(id) !== seq || hostRef.current !== activeHost) return
+    activeRequests.current.delete(id)
+    setPending(prev => {
+      const next = new Map(prev)
+      if (result.ok) next.delete(id)
+      else next.set(id, { id, phase: 'failed', error: result.error.message })
+      return next
+    })
+    if (result.ok && entry && !multipleInstalls.current) notifyInstalled(result.value, previous)
+  }
+
+  const search = query.trim().toLowerCase()
+  const localById = new Map(catalog.map(item => [item.kind, item]))
+  if (missingCli && !localById.has(missingCli.kind)) localById.set(missingCli.kind, missingCli)
+  const ids = [...localById.keys()].filter(id => {
+    const item = localById.get(id)
+    return [id, item?.displayName, item?.description, item?.descriptionZh].join(' ').toLowerCase().includes(search)
+  })
+  const online = snapshot?.updates?.filter(item =>
+    item.status !== 'up_to_date' &&
+    [item.id, item.displayName, item.description, item.descriptionZh].join(' ').toLowerCase().includes(search)
+  )
+  const empty = !!snapshot && localById.size === 0 && !loading && !loadError
+  const showLocal = !installOnly || localOpen || empty
+  const refreshLabel = zh ? '刷新插件列表' : 'Refresh plugins'
   const hostBaselineVersion = snapshot?.harborVersion ?? HARBOR_VERSION
 
   return (
     <div className="hb-pref-form hb-adapters-page">
-      <p>{t('prefs.adaptersDesc')}</p>
+      {!detailKind && <>
+      {installOnly && <div className="hb-agent-shop">
+        {!empty && <label className="hb-agent-shop__search">
+          <SearchIcon size={15} aria-hidden />
+          <input type="search" value={query} onChange={event => setQuery(event.currentTarget.value)}
+            aria-label={zh ? '搜索 Agent' : 'Search agents'} placeholder={zh ? '搜索 Agent' : 'Search agents'} />
+        </label>}
+        {(loading || (!snapshot && !loadError)) && <p role="status" className="hb-agent-shop__status">
+          <RefreshIcon className="hb-agent-shop__spin" size={15} aria-hidden />
+          {zh ? '正在加载插件…' : 'Loading plugins…'}
+        </p>}
+        {empty && !online?.length && !syncing && canManageLocal && <p role="status">
+          {zh ? '尚未安装 Agent。可在线查找或安装本地插件包。' : 'Check online or install a local plugin package.'}
+        </p>}
+        {!loading && !loadError && !empty && !ids.length && !online?.length &&
+          <p role="status">{search ? (zh ? '没有匹配的 Agent' : 'No matching agents') : t('agent.none')}</p>}
+        {ids.map(id => {
+          const local = localById.get(id)!
+          const Icon = SCOPE_ICONS[resolveSafeAdapterIconKey(local.icon, id)]
+          const cli = local.installed ? (zh ? 'CLI 已就绪' : 'CLI ready') : t(id === 'acp' ? 'agent.configure' : 'agent.missing')
+          return <article className="hb-agent-shop__row" key={id}>
+            <span className="hb-adapter-card__icon"><Icon size={16} aria-hidden /></span>
+            <div>
+              <strong>{local.displayName}</strong>
+              {tasks.get(id)?.phase === 'done' &&
+                <Badge variant="success">{zh ? '安装完成' : 'Installed'}</Badge>}
+              <p>{zh ? local.descriptionZh || local.description : local.description}</p>
+              <small>{local.version && 'v' + local.version + ' · '}{cli}</small>
+              {!local.installed && <details className="hb-agent-shop__dev" open={missingCli?.kind === id}>
+                <summary>{zh ? '配置 CLI' : 'Set up CLI'}</summary>
+                <AgentInstall mode="cli" host={host} entry={local} onReady={onInstalled} />
+              </details>}
+            </div>
+            {local.installed && <Badge variant="neutral">{t('agentModal.installedBadge')}</Badge>}
+          </article>
+        })}
+        {canManageLocal && <>
+          <v-button type="button" className="hb-btn hb-btn--sm" size="sm"
+            disabled={actionBusy || loading || isActive(checking)} onClick={() => void runOnline()}>
+            {checking && isActive(checking) ? <TransferStatus task={checking} zh={zh} /> : zh ? '在线查找插件和更新' : 'Check for plugins and updates'}
+          </v-button>
+          {checking?.error && <Banner variant="danger">{checking.error}</Banner>}
+          {online?.length === 0 && !search && !actionBusy && !syncing && !checking?.error &&
+            <p role="status">{zh ? '暂无可安装的插件或更新' : 'No plugins or updates available'}</p>}
+          {online?.map(item => {
+            const task = tasks.get(item.id)
+            return (
+            <article key={`online:${item.id}`} className="hb-agent-shop__row">
+              <DownloadIcon size={16} aria-hidden />
+              <div>
+                <strong>{item.displayName} · v{item.remoteVersion}</strong>
+                <p>{zh ? item.descriptionZh || item.description : item.description}</p>
+                {task?.error && <Banner variant="danger">{task.error}</Banner>}
+                {task && isActive(task) && <TransferStatus task={task} zh={zh} />}
+              </div>
+              {isActive(task) ? null : item.status === 'available_install' || item.status === 'update_available' ?
+                <v-button type="button" size="sm" className="hb-btn hb-btn--primary hb-btn--sm"
+                  disabled={actionBusy || loading} onClick={() => void runOnline(item)}>
+                  {task?.error ? (zh ? '重试' : 'Retry') : item.localVersion ? (zh ? '更新' : 'Update') : (zh ? '在线安装' : 'Install online')}
+                </v-button> : <small>{item.message}</small>}
+            </article>
+            )
+          })}
+        </>}
+        <div className="hb-agent-shop__footer">
+          {canManageLocal && <a href="https://github.com/itharbors/harbors/releases?q=plugin-"
+            target="_blank" rel="noopener noreferrer">
+            {zh ? '前往 GitHub Releases 下载' : 'Download from GitHub Releases'} ↗
+          </a>}
+          {canManageLocal && !empty && <v-button type="button" className="hb-btn hb-btn--ghost hb-btn--sm" size="sm"
+            aria-expanded={String(localOpen)} onClick={() => setLocalOpen(prev => !prev)}>
+            {zh ? '从本地安装' : 'Install locally'} {localOpen ? '▴' : '▾'}
+          </v-button>}
+          <Tooltip content={refreshLabel} dismissOnClick>
+            <v-button type="button" className="hb-btn hb-btn--ghost hb-btn--sm" size="sm"
+              aria-label={refreshLabel} disabled={actionBusy || loading}
+              onClick={() => void refreshShop(true)}><RefreshIcon size={15} aria-hidden /></v-button>
+          </Tooltip>
+        </div>
+      </div>}
+      {!installOnly && <p>{t('prefs.adaptersDesc')}</p>}
 
-      <div className="hb-adapters-toolbar">
+      <div className="hb-adapters-toolbar" hidden={!showLocal}>
+        {installOnly && snapshot && <details className="hb-agent-shop__dev">
+          <summary>{zh ? '开发者信息' : 'Developer information'}</summary>
+          {t('prefs.adaptersContract', { harborVersion: snapshot.harborVersion, apiVersion: snapshot.hostApiVersion })}
+        </details>}
         <div className="hb-adapters-toolbar__meta">
-          {snapshot ? (
+          {snapshot && !installOnly ? (
             <Badge variant="neutral">
               {t('prefs.adaptersContract', {
                 harborVersion: snapshot.harborVersion,
@@ -523,7 +684,7 @@ export function AgentAdaptersPage({
               />
               <v-button className="hb-btn hb-btn--primary hb-btn--sm"
                 size="sm"
-                disabled={actionBusy || checkingUpdates}
+                disabled={actionBusy}
                 onClick={() => {
                   setActionError('')
                   fileInputRef.current?.click()
@@ -536,17 +697,7 @@ export function AgentAdaptersPage({
               </v-button>
               <v-button className="hb-btn hb-btn--secondary hb-btn--sm"
                 size="sm"
-                disabled={actionBusy || checkingUpdates}
-                onClick={() => void handleCheckOnlineUpdates()}
-              >
-                <GlobeIcon size={14} aria-hidden />
-                {checkingUpdates
-                  ? t('prefs.adaptersCheckingUpdates')
-                  : t('prefs.adaptersCheckUpdates')}
-              </v-button>
-              <v-button className="hb-btn hb-btn--secondary hb-btn--sm"
-                size="sm"
-                disabled={actionBusy || checkingUpdates}
+                disabled={actionBusy}
                 onClick={() => {
                   setActionError('')
                   setShowAddFolder((prev) => !prev)
@@ -558,9 +709,9 @@ export function AgentAdaptersPage({
               </v-button>
             </>
           ) : null}
-          <v-button className="hb-btn hb-btn--secondary hb-btn--sm"
+          {!installOnly && <v-button className="hb-btn hb-btn--secondary hb-btn--sm"
             size="sm"
-            disabled={loading || actionBusy || checkingUpdates}
+            disabled={loading || actionBusy}
             onClick={() => {
               setActionError('')
               void loadPlugins(host, { reload: true })
@@ -568,7 +719,7 @@ export function AgentAdaptersPage({
           >
             <RefreshIcon size={14} aria-hidden />
             {loading ? t('prefs.adaptersRescanning') : t('prefs.adaptersRescan')}
-          </v-button>
+          </v-button>}
         </div>
       </div>
 
@@ -578,15 +729,7 @@ export function AgentAdaptersPage({
         </Banner>
       ) : null}
 
-      {checkedOnlineOnce && !actionError && !loadError ? (
-        <Banner variant={availableUpdateCount > 0 ? 'info' : 'success'} layout="strip">
-          {availableUpdateCount > 0
-            ? t('prefs.adaptersUpdatesAvailable', { count: availableUpdateCount })
-            : t('prefs.adaptersUpToDate')}
-        </Banner>
-      ) : null}
-
-      {canManageLocal && showAddFolder ? (
+      {canManageLocal && showAddFolder && showLocal ? (
         <form ref={connectForm} className="hb-adapters-mount-box" onSubmit={(e) => void handleMountFolder(e)}>
           <div className="hb-adapters-mount-box__row">
             <v-input className="hb-input"
@@ -675,11 +818,13 @@ export function AgentAdaptersPage({
         </form>
       ) : null}
 
+      </>}
+      {installNotice && !actionError && !loadError && <p role="status">{installNotice}</p>}
       {actionError || loadError ? (
         <Banner variant="danger">{actionError || loadError}</Banner>
       ) : null}
 
-      {rejected.length > 0 ? (
+      {!detailKind && rejected.length > 0 ? (
         <section
           className="hb-adapters-section"
           aria-label={t('prefs.adaptersRejectedTitle', { count: rejected.length })}
@@ -756,21 +901,25 @@ export function AgentAdaptersPage({
         </section>
       ) : null}
 
-      <section
+      {!installOnly && <section
         className="hb-adapters-section"
         aria-label={t('prefs.adaptersLoadedTitle', { count: catalog.length })}
       >
-        <h3 className="hb-adapters-section__title">
+        {!detailKind && <h3 className="hb-adapters-section__title">
           <span>{t('prefs.adaptersLoadedTitle', { count: catalog.length })}</span>
-        </h3>
+        </h3>}
         <div className="hb-adapters-list">
-          {catalog.map((entry) => {
+          {catalog.length === 0 && canManageLocal && (
+            <p>{locale === 'zh'
+              ? '尚未安装插件。可安装本地插件包或添加开发文件夹。'
+              : 'No plugins installed. Install a package or link a local folder.'}</p>
+          )}
+          {catalog.filter(entry => !detailKind || entry.kind === detailKind).map((entry) => {
             const isPlugin = entry.source === 'plugin'
             const isLinked = entry.pluginSource === 'linked'
             const hasBuiltinOverride = !isPlugin && entry.hasOverride === true
             const effectiveVersion = entry.version ?? hostBaselineVersion
             const builtinVersion = entry.builtinVersion ?? hostBaselineVersion
-            const onlineUpdate = updatesById.get(entry.kind)
             const IconComponent = SCOPE_ICONS[resolveSafeAdapterIconKey(entry.icon, entry.kind)]
             const desc =
               locale === 'zh' ? entry.descriptionZh ?? entry.description : entry.description
@@ -842,23 +991,8 @@ export function AgentAdaptersPage({
                       </v-button>
                     ) : null}
 
-                    {canManageLocal ? (
+                    {canManageLocal && !detailKind ? (
                       <>
-                        {onlineUpdate?.status === 'update_available' ? (
-                          <v-button className="hb-btn hb-btn--primary hb-btn--sm"
-                            size="sm"
-                            disabled={actionBusy}
-                            onClick={() => void handleInstallOnline(onlineUpdate)}
-                          >
-                            <DownloadIcon size={13} aria-hidden />
-                            {updatingPluginId === entry.kind
-                              ? t('prefs.adaptersInstallingPackage')
-                              : t('prefs.adaptersHotUpdateTo', {
-                                  version: onlineUpdate.remoteVersion
-                                })}
-                          </v-button>
-                        ) : null}
-
                         {hasBuiltinOverride ? (
                           <v-button className="hb-btn hb-btn--secondary hb-btn--sm"
                             size="sm"
@@ -902,19 +1036,6 @@ export function AgentAdaptersPage({
                 </div>
 
                 <p className="hb-adapter-card__desc">{desc}</p>
-
-                {onlineUpdate &&
-                (onlineUpdate.status === 'incompatible_host_too_old' ||
-                  onlineUpdate.status === 'incompatible_plugin_too_old') ? (
-                  <p className="hb-adapter-card__compat-warn">
-                    <CircleAlertIcon size={13} aria-hidden />
-                    <span>
-                      {t('prefs.adaptersHostUpgradeNeeded', {
-                        message: onlineUpdate.message ?? `v${onlineUpdate.remoteVersion}`
-                      })}
-                    </span>
-                  </p>
-                ) : null}
 
                 {entry.pluginDir && canManageLocal ? (
                   <code className="hb-adapter-card__path">{entry.pluginDir}</code>
@@ -1136,7 +1257,7 @@ export function AgentAdaptersPage({
 
                   return (
                     <div className="hb-adapter-card__defaults">
-                      <div className="hb-adapter-card__defaults-bar">
+                      {!detailKind && <div className="hb-adapter-card__defaults-bar">
                         <div className="hb-adapter-card__defaults-meta">
                           <span className="hb-adapter-card__defaults-label">
                             {t('prefs.adaptersSummaryLabel')}
@@ -1155,7 +1276,7 @@ export function AgentAdaptersPage({
                             : t('prefs.adaptersConfigureDefaults')}
                           {isPluginDirty ? ' •' : ''}
                         </v-button>
-                      </div>
+                      </div>}
 
                       {isExpanded ? (
                         <div className="hb-adapter-card__defaults-editor">
@@ -1189,54 +1310,8 @@ export function AgentAdaptersPage({
             )
           })}
 
-          {canManageLocal &&
-            uninstalledOnlineEntries.map((item) => {
-              const IconComponent = SCOPE_ICONS[resolveSafeAdapterIconKey(item.icon, item.id)]
-              const desc = locale === 'zh' ? item.descriptionZh ?? item.description : item.description
-              const incompatible =
-                item.status === 'incompatible_host_too_old' ||
-                item.status === 'incompatible_plugin_too_old'
-              return (
-                <article key={`online:${item.id}`} className="hb-adapter-card">
-                  <div className="hb-adapter-card__header">
-                    <div className="hb-adapter-card__title-group">
-                      <span className="hb-adapter-card__icon" aria-hidden>
-                        <IconComponent size={15} strokeWidth={1.75} aria-hidden />
-                      </span>
-                      <span className="hb-adapter-card__name">{item.displayName}</span>
-                      <code className="hb-adapter-card__id">{item.id}</code>
-                      <Badge variant="accent">v{item.remoteVersion}</Badge>
-                      <Badge variant="neutral">API {item.adapterApiVersion}</Badge>
-                    </div>
-                    {!incompatible ? (
-                      <v-button className="hb-btn hb-btn--primary hb-btn--sm"
-                        size="sm"
-                        disabled={actionBusy}
-                        onClick={() => void handleInstallOnline(item)}
-                      >
-                        <DownloadIcon size={13} aria-hidden />
-                        {updatingPluginId === item.id
-                          ? t('prefs.adaptersInstallingPackage')
-                          : t('prefs.adaptersInstallOnlineTo', { version: item.remoteVersion })}
-                      </v-button>
-                    ) : null}
-                  </div>
-                  <p className="hb-adapter-card__desc">{desc}</p>
-                  {incompatible ? (
-                    <p className="hb-adapter-card__compat-warn">
-                      <CircleAlertIcon size={13} aria-hidden />
-                      <span>
-                        {t('prefs.adaptersHostUpgradeNeeded', {
-                          message: item.message ?? `v${item.remoteVersion}`
-                        })}
-                      </span>
-                    </p>
-                  ) : null}
-                </article>
-              )
-            })}
         </div>
-      </section>
+      </section>}
 
       {pendingRemove && !actionBusy ? (
         <ConfirmDialog
@@ -1288,4 +1363,28 @@ export function AgentAdaptersPage({
       ) : null}
     </div>
   )
+}
+
+export function AgentManagementDialog({ host, hostName, onClose, onInstalled, missingCli, detailKind }: AgentInstallerProps & { detailKind?: string }) {
+  const { locale, t } = useI18n()
+  const [dirty, setDirty] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [discard, setDiscard] = useState(false)
+  const status = useCallback((changed: boolean, saving: boolean) => {
+    setDirty(changed)
+    setBusy(saving)
+  }, [])
+  useUnloadProtection(dirty || busy)
+  const close = () => {
+    if (busy) return
+    if (dirty) setDiscard(true)
+    else onClose()
+  }
+  const title = detailKind ? t('prefs.adaptersConfigureDefaults') : locale === 'zh' ? '安装 Agent' : 'Install agent'
+  return <Modal open size="lg" title={title} subtitle={hostName || host || t('agent.local')} onClose={close}>
+    <AgentAdaptersPage target={host} close={close} status={status} installOnly={!detailKind}
+      detailKind={detailKind} missingCli={missingCli} onInstalled={onInstalled} />
+    {discard && <ConfirmDialog title={t('prefs.adaptersConfigureDefaults')} confirmLabel={t('prefs.discard')}
+      onClose={() => setDiscard(false)} onConfirm={onClose}>{t('prefs.confirmDiscard')}</ConfirmDialog>}
+  </Modal>
 }

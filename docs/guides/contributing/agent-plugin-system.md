@@ -17,16 +17,16 @@ Harbors 提供同构的动态 Agent 适配器架构，允许官方维护团队�
 | 5 | `generic` | Generic CLI (PTY) | `sh` | 不支持 | 支持 |
 
 ### 同构覆盖、独立版本号与底层 CLI 分代兼容路由
-- 5 个内置引擎与外部插件完全同构（各自具备独立的 `adapter.json` SemVer `version` 与 `createAdapter(ctx)` 导出，与宿主 `HARBOR_VERSION` 解耦），允许通过 `$HARBOR_HOME/config/agents/<builtin-id>/` 安装线上签名热更包或本地 `.harbor-agent` 包覆盖内置基线（`AgentCatalogEntry` 暴露 `version`、`builtinVersion` 与 `hasOverride: true`）。
+- 5 个内置引擎与外部插件完全同构（各自具备独立的 `adapter.json` SemVer `version` 与 `createAdapter(ctx)` 导出，与宿主 `HARBOR_VERSION` 解耦），允许通过 `$HARBOR_HOME/config/agents/<builtin-id>/` 安装线上热更包或本地 `.harbor-agent` 包覆盖内置基线（`AgentCatalogEntry` 暴露 `version`、`builtinVersion` 与 `hasOverride: true`）。
 - **底层 CLI 分代兼容（`cliCompatibility`）**：主力插件在 `adapter.json` 中声明 `cliCompatibility`（推荐版本区间 `recommended` 与按从新到旧排序的 `profiles` 档位表），并将最新协议与旧版兼容协议物理隔离在 `internal/drivers/<profile>/` 独立子目录中。运行时通过带 `mtime` 校验与短 TTL 缓存的 `probeCliVersion` 探测本机 CLI 版本（自动剥离 `-alpha.*` 等预发布后缀）匹配对应驱动，未来更高版本默认命中顶层最新驱动，握手/参数不支持时安全降级；`AgentCatalogEntry` 同步返回 `detectedCliVersion` 与 `matchedCliProfileId` 供设置中心可视化展示。
 - **原厂结构化交互提问（`waiting_input`）**：当底层引擎通过原厂交互提问协议（Codex `item/tool/requestUserInput`、Claude `AskUserQuestion` `control_request`、ACP `elicitation/create` / `stopReason: "waiting_input"`）在回合中挂起等待用户回答时，适配器渲染问题与选项并发出 `session.status: "waiting_input"`（不提前结束在途派发），用户通过标准聊天输入框回复后将答案回传底层引擎继续当前回合。
-- 对已热更覆盖的内置引擎执行 `harbor agent uninstall <builtin-id>`（或在「设置 → Agent → Agent 适配器」点击 `[恢复内置版本]`），会移除覆盖目录并**立即恢复至编译期内置基线 Adapter**；未处于覆盖态的内置基线不可卸载。
+- 对已热更覆盖的内置引擎执行 `harbor agent uninstall <builtin-id>`（或在「Agents → 目标主机 → Agent」点击 `[恢复内置版本]`），会移除覆盖目录并**立即恢复至编译期内置基线 Adapter**；未处于覆盖态的内置基线不可卸载。
 
 ### 四道真实安全防线（对齐 [ADR-0022](../../adr/ADR-0022-local-ipc.md) 与 [ADR-0023](../../adr/ADR-0023-agent-plugin-packaging-and-hot-update.md)）
 1. **绝不扫描项目 Git 工作区脚本**：严禁扫描任何克隆仓库目录（如 `<repo>/.harbor/agents/`），杜绝打开陌生仓库触发 RCE。插件仅从 `$HARBOR_HOME/config/agents/`（`0o700`）或本人显式挂载写入 `$HARBOR_HOME/config/agent-links.json` 的目录加载。
 2. **全树 `lstat` 禁软链与 POSIX 属主/写权限强校验**：加载前递归遍历插件整个目录树执行 `lstat`，发现任何软链接、非常规特殊文件、`uid !== process.getuid()` 或包含 `0o022` group/world 写权限即刻拒载（零代码执行）。
 3. **默认纯静态零代码校验**：`harbor agent validate` 默认仅执行静态清单、路径边界与双向版本校验（零 JS 代码执行）；仅显式传入 `--exec-probe` 时才动态探测 `createAdapter(ctx)`。
-4. **调用方身份硬拦截与线上 Ed25519 强制验签**：受管 Agent 子进程（`HARBOR_MANAGED_AGENT` / `managedAgent`）及非 `fullTrust` 远端设备被硬拦截禁止执行插件打包、安装、重载、热更与卸载；在线检查与热更（`checkUpdates` / `installOnline`）强制校验官方 Ed25519 公钥环签名与压缩包 SHA-256。
+4. **调用方身份与完整性**。受管 Agent 和非全信任设备不能管理插件。下载时校验版本、来源、大小与文件 SHA-256，安装时核对清单和包内内容 SHA-256。索引与包均不签名。
 
 ---
 
@@ -40,16 +40,11 @@ Harbors 提供同构的动态 Agent 适配器架构，允许官方维护团队�
   "format": "harbor-agent-v1",
   "manifest": { "...": "AgentPluginManifestJson" },
   "bundle": "export function createAdapter(ctx) { ... }",
-  "sha256": "<64位 canonical payload SHA-256>",
-  "signature": {
-    "keyFingerprint": "<64位 Ed25519 SPKI SHA-256>",
-    "alg": "ed25519",
-    "sig": "<base64 signature>"
-  }
+  "sha256": "<64位 canonical payload SHA-256>"
 }
 ```
 - `driver` 为 `"acp"` 或 `"pty"` 时无需 `bundle` 字段；
-- 本地 `harbor agent pack` 与本地/跨机全信任传包安装（`installPackage`）不强制要求 `signature`；线上索引与线上热更包必须携带受信任公钥环签发的 `signature`。
+- 旧包中的 `signature` 字段仅作格式兼容，不参与验证。
 
 ### 2.2 零 ESM 缓存死角落盘生命周期
 安装 `.harbor-agent` 包（或受管目录安装）时：
@@ -117,8 +112,8 @@ Harbors 提供同构的动态 Agent 适配器架构，允许官方维护团队�
 
 - `harbor agent init <dir> [--driver custom|acp|pty] [--id <slug>]`：生成标准 `0o700`/`0o600` 插件目录模板；
 - `harbor agent validate <dir> [--exec-probe] [--json]`：默认纯静态零代码校验（加 `--exec-probe` 动态探测 `createAdapter(ctx)`）；
-- `harbor agent pack [dir] [-o <out>] [--sign <private-key.pem>] [--json]`：将插件目录（`custom` 模式经 `esbuild` 单文件打包，无 `esbuild` 环境支持封装零外部相对导入的单文件 `.mjs`）打包为 `<id>-<version>.harbor-agent`；
+- `harbor agent pack [dir] [-o <out>] [--json]`：将插件目录（`custom` 模式经 `esbuild` 单文件打包，无 `esbuild` 环境支持封装零外部相对导入的单文件 `.mjs`）打包为 `<id>-<version>.harbor-agent`；
 - `harbor agent install <dir | file.harbor-agent> [--link] [--json]`：安装 `.harbor-agent` 单文件包或本地目录（`--link` 挂载开发目录），守护进程在线时即时零重启热切换；
-- `harbor agent update [id] [--check] [--registry <url>] [--json]`：拉取并校验官方 Ed25519 签名的 `agents-index.json`（未指定 `--registry` 时默认支持 `https://itharbors.github.io/plugins/agents-index.json` 与 `https://github.com/itharbors/harbors/releases/download/agent-plugins/agents-index.json` 双源自动回退），比对版本与宿主兼容性并一键在线免重启热更；
+- `harbor agent update [id] [--check] [--registry <url>] [--json]`。默认读取 GitHub Releases 的 `agent-plugins/agents-index.json`。仅检查时使用 `--check`，安装或更新指定插件时提供 ID。网络中断、超时、HTTP 408、429 或 5xx 时等待 400 毫秒，按原地址重试一次。请只使用可信来源，文件摘要不验证发布者身份。
 - `harbor agent uninstall <id> [--purge] [--json]`：卸载外部插件或恢复被热更覆盖的内置引擎基线（默认保留 `data/plugins/<id>`，传 `--purge` 一并清理）；
 - `harbor agent plugins [--reload] [--json]`：查看当前已加载适配器（含内置覆盖版本对比）与被拒载诊断列表。
