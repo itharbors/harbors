@@ -1317,6 +1317,10 @@ v-popup.hb-float[data-exiting]::part(popup) {
   border-radius: var(--radius-sm);
 }
 
+.hb-tree .hb-tree-row--two-line {
+  height: var(--tree-two-line-height);
+}
+
 .hb-sidebar-footer {
   flex: none;
   padding: var(--tree-pad);

@@ -359,6 +359,11 @@ export function createAgentHandlers(
       return fromResult(id, await ctx.deps.manageAgentPlugins(parsed.data, canManageLocal))
     },
 
+    [RPC_METHOD.AGENT_USAGE]: async ({ id, params }) => {
+      if (!ctx.deps.readUsage) return rpcErr(id, createHarborError('UNAVAILABLE', 'Usage reporting unavailable'))
+      return rpcOk(id, ctx.deps.readUsage(params as import('@harbor/contracts').RequestParams<'agent.usage'>))
+    },
+
     [RPC_METHOD.AGENT_QUOTA]: async ({ id, params }) => {
       const agentKind = asNonEmptyString(params.agentKind) as AgentKind | undefined
       const refresh = asOptionalBoolean(params.refresh)

@@ -54,7 +54,6 @@ export interface PageCreateSessionRequest {
   readonly targetType: 'bot' | 'project' | 'terminal'
   readonly targetId: string
   readonly title: string
-  readonly prefillPrompt?: string
 }
 
 interface PageProps {
@@ -73,7 +72,6 @@ interface PageProps {
   sessions?: readonly PageSessionOption[]
   onOpenSession?: (sessionId: string) => OpenSessionOutcome | void
   onCreateSession?: (request: PageCreateSessionRequest) => Promise<Result<SessionRecord>>
-  onSessionPrefill?: (sessionId: string, prompt: string | null, options?: { readonly consume?: boolean }) => void
   onOpenSettings?: (section: string, target?: string) => void
   resolveSessionMirror?: (sessionId: string) => TaskSessionMirror | undefined
 }

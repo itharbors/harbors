@@ -264,7 +264,7 @@ export function createAdapter(ctx) {
     )
   })
 
-  it('supports built-in engine override & instant baseline restore while blocking duplicate IDs, .. path traversal, and escaping symlinks before import()', async () => {
+  it('supports installing and removing official IDs while blocking duplicate IDs, .. path traversal, and escaping symlinks before import()', async () => {
     const root = await makeTempDir('hb-p013-sec-')
     const outsideDir = await makeTempDir('hb-p013-outside-')
     const outsideMarker = path.join(outsideDir, 'pwned.txt')
@@ -275,7 +275,7 @@ export function createAdapter(ctx) {
       'utf8'
     )
 
-    // 1. Built-in ID override ("claude") -> allowed under ADR-0023, tracks hasOverride & restores baseline on uninstall!
+    // 1. An official ID can be installed from a local directory.
     const claudeOverride = path.join(root, 'claude')
     await mkdir(claudeOverride, { recursive: true })
     await writeFile(
@@ -352,7 +352,6 @@ export function createAdapter(ctx) {
     }
 
     const registry = createAgentRegistry()
-    const baselineClaudeVersion = registry.getAdapter('claude')?.manifest.version
     const manager = createAgentPluginManager({ registry, agentsDir: root })
     const snap = await manager.snapshot(true)
 
@@ -360,10 +359,8 @@ export function createAdapter(ctx) {
     const claudeCatalog = snap.catalog.find((c) => c.kind === 'claude')
     expect(claudeCatalog).toMatchObject({
       kind: 'claude',
-      source: 'builtin',
-      version: '9.9.9',
-      builtinVersion: baselineClaudeVersion,
-      hasOverride: true
+      source: 'plugin',
+      version: '9.9.9'
     })
     expect(registry.getAdapter('dup-agent')?.manifest.displayName).toBe('First Winner')
 
@@ -374,17 +371,12 @@ export function createAdapter(ctx) {
       'dup-agent:invalid_manifest'
     ])
 
-    // Uninstalling built-in override restores compile-time baseline immediately
+    // Uninstall removes the plugin
     const restored = await manager.uninstall('claude', true)
     expect(restored.ok).toBe(true)
     if (restored.ok) {
       const restoredClaude = restored.value.catalog.find((c) => c.kind === 'claude')
-      expect(restoredClaude).toMatchObject({
-        kind: 'claude',
-        source: 'builtin',
-        version: baselineClaudeVersion,
-        hasOverride: false
-      })
+      expect(restoredClaude).toBeUndefined()
     }
     expect(registry.unregister('claude')).toBe(false)
   })

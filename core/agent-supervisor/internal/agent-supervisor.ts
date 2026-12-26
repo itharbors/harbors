@@ -751,7 +751,7 @@ export function createAgentSupervisor(options: AgentSupervisorOptions): IAgentSu
       const adapter = agentRegistry.getAdapter(input.kind)
       if (!adapter) {
         return err(
-          createHarborError('NOT_FOUND', `Agent adapter not registered for kind: ${input.kind}`)
+          createHarborError('NOT_FOUND', `Agent adapter "${input.kind}" is missing. Install it on this host in Agents → Install agent.`)
         )
       }
       if (!adapter.supportsStructured) {

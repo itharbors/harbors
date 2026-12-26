@@ -308,7 +308,7 @@ describe('M6 & ADR-0023: Release signing, SRI, .harbor-agent online integrity ga
       const checkOk = await mgr.checkUpdates(true)
       expect(checkOk.ok).toBe(true)
       if (!checkOk.ok) return
-      expect(checkOk.value.updates?.find((u) => u.id === 'codex')?.status).toBe('update_available')
+      expect(checkOk.value.updates?.find((u) => u.id === 'codex')?.status).toBe('available_install')
 
       const hotUpdated = await mgr.installOnline('codex', true)
       expect(hotUpdated.ok).toBe(true)
@@ -317,7 +317,7 @@ describe('M6 & ADR-0023: Release signing, SRI, .harbor-agent online integrity ga
       expect(codexEntry).toMatchObject({
         kind: 'codex',
         version: '0.2.0',
-        hasOverride: true
+        source: 'plugin', pluginSource: 'managed'
       })
       expect(hotUpdated.value.updates?.find((u) => u.id === 'codex')?.status).toBe('up_to_date')
     } finally {

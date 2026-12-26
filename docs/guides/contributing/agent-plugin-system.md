@@ -1,12 +1,12 @@
-# 动态 Agent 插件系统规范（`.harbor-agent` 打包、免重启热更与兼容契约）
+# 动态 Agent 插件系统规范（`.harbor-agent` 本地打包、免重启热加载与兼容契约）
 
-Harbors 提供同构的动态 Agent 适配器架构，允许官方维护团队与外部开发者在不重启后台 `daemon`、也不中断正在生成回复的会话的前提下，通过 **`.harbor-agent` 单文件插件包**或**标准文件夹包（`adapter.json` + 可选入口模块）**接入新 CLI Coding Agent 或热修内置核心引擎（详见 [ADR-0023](../../adr/ADR-0023-agent-plugin-packaging-and-hot-update.md)）。
+Harbors 提供同构的动态 Agent 适配器架构，允许官方维护团队与外部开发者在不重启后台 `daemon`、也不中断正在生成回复的会话的前提下，通过 **`.harbor-agent` 单文件插件包**或**标准文件夹包（`adapter.json` + 可选入口模块）**接入新 CLI Coding Agent 或更新官方插件（详见 [ADR-0023](../../adr/ADR-0023-agent-plugin-packaging-and-hot-update.md)）。
 
 ---
 
-## 1. 内置 5 大核心引擎、同构覆盖与安全边界
+## 1. 官方插件、按需安装与安全边界
 
-守护进程启动时注册以下 5 个编译期内置基线适配器（`builtinBaselines`）：
+以下五个官方插件各自发布，安装后才会在目标主机注册。
 
 | 顺序 | `kind` (`id`) | 展示名称 | 默认可执行文件 | 结构化分代驱动 (`drivers/<profile>/`) | 终端模式 (`PTY`) |
 | :--- | :--- | :--- | :--- | :--- | :---: |
@@ -16,11 +16,13 @@ Harbors 提供同构的动态 Agent 适配器架构，允许官方维护团队�
 | 4 | `acp` | ACP Agent | `acp` | 支持 (ACP JSON-RPC) | 支持 |
 | 5 | `generic` | Generic CLI (PTY) | `sh` | 不支持 | 支持 |
 
-### 同构覆盖、独立版本号与底层 CLI 分代兼容路由
-- 5 个内置引擎与外部插件完全同构（各自具备独立的 `adapter.json` SemVer `version` 与 `createAdapter(ctx)` 导出，与宿主 `HARBOR_VERSION` 解耦），允许通过 `$HARBOR_HOME/config/agents/<builtin-id>/` 安装线上热更包或本地 `.harbor-agent` 包覆盖内置基线（`AgentCatalogEntry` 暴露 `version`、`builtinVersion` 与 `hasOverride: true`）。
+### 按需安装、独立版本号与底层 CLI 分代兼容路由
+- 正式和开发环境初始均为零插件。只加载当前主机已安装或明确链接的插件。克隆源码、编译宿主或安装原厂 CLI 均不会注册 Agent。
+- 开发时先构建 CLI，例如执行 `pnpm build:full`，再运行 `node cli/dist/index.js agent pack agent-adapters/codex-adapter`，通过「Agents → ＋」导入生成的包。开发链接需要可加载的 JavaScript 入口，不能直接指向 TypeScript 源文件。
+- 升级旧主机前，请先安装已有 Bot 和会话依赖的插件。已安装目录、链接、会话历史和配置继续保留。缺失插件的会话需要补装同 ID 插件才能继续执行，宿主不会自动联网安装。
 - **底层 CLI 分代兼容（`cliCompatibility`）**：主力插件在 `adapter.json` 中声明 `cliCompatibility`（推荐版本区间 `recommended` 与按从新到旧排序的 `profiles` 档位表），并将最新协议与旧版兼容协议物理隔离在 `internal/drivers/<profile>/` 独立子目录中。运行时通过带 `mtime` 校验与短 TTL 缓存的 `probeCliVersion` 探测本机 CLI 版本（自动剥离 `-alpha.*` 等预发布后缀）匹配对应驱动，未来更高版本默认命中顶层最新驱动，握手/参数不支持时安全降级；`AgentCatalogEntry` 同步返回 `detectedCliVersion` 与 `matchedCliProfileId` 供设置中心可视化展示。
 - **原厂结构化交互提问（`waiting_input`）**：当底层引擎通过原厂交互提问协议（Codex `item/tool/requestUserInput`、Claude `AskUserQuestion` `control_request`、ACP `elicitation/create` / `stopReason: "waiting_input"`）在回合中挂起等待用户回答时，适配器渲染问题与选项并发出 `session.status: "waiting_input"`（不提前结束在途派发），用户通过标准聊天输入框回复后将答案回传底层引擎继续当前回合。
-- 对已热更覆盖的内置引擎执行 `harbor agent uninstall <builtin-id>`（或在「Agents → 目标主机 → Agent」点击 `[恢复内置版本]`），会移除覆盖目录并**立即恢复至编译期内置基线 Adapter**；未处于覆盖态的内置基线不可卸载。
+- 卸载后插件从当前主机移除。取消链接保留原始目录。
 
 ### 四道真实安全防线（对齐 [ADR-0022](../../adr/ADR-0022-local-ipc.md) 与 [ADR-0023](../../adr/ADR-0023-agent-plugin-packaging-and-hot-update.md)）
 1. **绝不扫描项目 Git 工作区脚本**：严禁扫描任何克隆仓库目录（如 `<repo>/.harbor/agents/`），杜绝打开陌生仓库触发 RCE。插件仅从 `$HARBOR_HOME/config/agents/`（`0o700`）或本人显式挂载写入 `$HARBOR_HOME/config/agent-links.json` 的目录加载。
@@ -61,7 +63,7 @@ Harbors 提供同构的动态 Agent 适配器架构，允许官方维护团队�
 ## 3. 存量会话三态平滑排空（Graceful Drain）与全端实时同步
 
 1. **启动顺序保证**：`daemon` 启动时，`agentPluginManager.ensureFresh()` 先于 `processHost` 存活会话重附着（`attachHostedSession`）执行，确保重启交接会话直接由最新热更版 `attachStructured` 接管。
-2. **`acp` 动态委托**：`driver: "acp"` 零代码插件在每次启动/重附着会话时动态委托给 `agentRegistry` 当前激活的 `acp` 实现；内置 `acp` 热更后，所有零代码 ACP 插件同步递增 `generation` 并无缝生效。
+2. **`acp` 动态委托**：`driver: "acp"` 零代码插件在每次启动/重附着会话时动态委托给 `agentRegistry` 当前激活的 `acp` 实现；已安装的 `acp` 热更后，所有零代码 ACP 插件同步递增 `generation` 并无缝生效。
 3. **三态平滑交接（`core/agent-supervisor`）**：
    - `ActiveStructuredHandle` 创建时固化 `{ adapterInstance, adapterGeneration, supportsInterrupt, supportsResume }` 快照；即使插件在会话运行中途被热更或卸载，在途会话仍凭自身快照正常支持 `interrupt` 与可恢复休眠。
    - 当某 `kind` 产出新 `generation` 或被卸载时：
@@ -115,5 +117,5 @@ Harbors 提供同构的动态 Agent 适配器架构，允许官方维护团队�
 - `harbor agent pack [dir] [-o <out>] [--json]`：将插件目录（`custom` 模式经 `esbuild` 单文件打包，无 `esbuild` 环境支持封装零外部相对导入的单文件 `.mjs`）打包为 `<id>-<version>.harbor-agent`；
 - `harbor agent install <dir | file.harbor-agent> [--link] [--json]`：安装 `.harbor-agent` 单文件包或本地目录（`--link` 挂载开发目录），守护进程在线时即时零重启热切换；
 - `harbor agent update [id] [--check] [--registry <url>] [--json]`。默认读取 GitHub Releases 的 `agent-plugins/agents-index.json`。仅检查时使用 `--check`，安装或更新指定插件时提供 ID。网络中断、超时、HTTP 408、429 或 5xx 时等待 400 毫秒，按原地址重试一次。请只使用可信来源，文件摘要不验证发布者身份。
-- `harbor agent uninstall <id> [--purge] [--json]`：卸载外部插件或恢复被热更覆盖的内置引擎基线（默认保留 `data/plugins/<id>`，传 `--purge` 一并清理）；
-- `harbor agent plugins [--reload] [--json]`：查看当前已加载适配器（含内置覆盖版本对比）与被拒载诊断列表。
+- `harbor agent uninstall <id> [--purge] [--json]`：卸载插件（默认保留 `data/plugins/<id>`，传 `--purge` 一并清理）；
+- `harbor agent plugins [--reload] [--json]`：查看当前已加载适配器与被拒载诊断列表。

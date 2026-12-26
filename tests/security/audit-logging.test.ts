@@ -1,3 +1,4 @@
+import { installTestAgent } from '../fixtures/install-test-agent.js'
 import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, type Stats } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -1190,6 +1191,7 @@ describe('M2.2 / SEC-01 security audit logging, redaction, and failure triage', 
     const victim = join(harborHome, 'victim.log')
     writeFileSync(victim, 'KEEP\n', { mode: 0o600 })
 
+    await installTestAgent(harborHome, 'claude')
     const daemon = await startHarborDaemon({
       harborHome,
       wsHost: '127.0.0.1',

@@ -50,16 +50,16 @@ export function ScopeRail({
     <div className="hb-scope-rail" role="navigation" aria-label={t('nav.allScopes')}>
       <div className="hb-scope-rail__top">
         <span className="hb-rail-brand" role="img" aria-label="Harbors">
-          <HarborMark size={20} />
+          <HarborMark size={28} />
         </span>
       </div>
       <div className="hb-rail-scroll">
         {[...entries].sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity)).map(entry => {
           if ('content' in entry) return <Fragment key={entry.id}>{entry.content}</Fragment>
           const hint = entry.count ? entry.label + ' · ' + t('sidebar.attention', { count: entry.count }) : entry.label
-          return <Tooltip key={entry.id} content={hint} side="right">
+          return <Tooltip key={entry.id} content={hint} side="right" dismissOnClick>
             <v-button type="button" className="hb-rail-btn" aria-current={entry.active ? 'true' : undefined}
-              aria-label={entry.label} title={hint} onClick={entry.select}>
+              aria-label={entry.label} onClick={entry.select}>
               <StatusIcon {...resolveRailStatusDot(entry)}>{entry.icon}</StatusIcon>
               {!!entry.count && <Badge variant="warning">{entry.count}</Badge>}
             </v-button>

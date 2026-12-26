@@ -1,5 +1,5 @@
 import { isRecurringSchedule } from '@harbor/contracts'
-import { Badge, TaskIcon, useT } from '../../design-system/index.js'
+import { Badge, TaskIcon, Tooltip, useT } from '../../design-system/index.js'
 import type { PeerHost } from '../../plugin-api/index.js'
 import { useTaskList } from '../../state-tasks/index.js'
 import './tasks.css'
@@ -24,12 +24,11 @@ export function TaskEntry({
     rows.filter((row) => !row.archived && !isRecurringSchedule(row.schedule) && row.status === 'in_progress').length
   const hint = working > 0 ? t('sidebar.attention', { count: working }) : ''
   const label = [t('nav.tasks'), hint].filter(Boolean).join(' · ')
-  return (
+  const button = (
     <v-button
       type="button"
       className="task-entry"
       data-compact={String(compact)}
-      title={compact ? label : undefined}
       aria-label={compact ? label : undefined}
       aria-current={active ? 'page' : undefined}
       onClick={onSelect}
@@ -38,7 +37,8 @@ export function TaskEntry({
         <TaskIcon size={17} aria-hidden />
       </span>
       {!compact && <span className="task-entry__label">{t('nav.tasks')}</span>}
-      {working > 0 && <Badge variant="neutral" title={hint}>{working}</Badge>}
+      {working > 0 && <Badge variant="neutral" title={compact ? undefined : hint}>{working}</Badge>}
     </v-button>
   )
+  return compact ? <Tooltip content={label} side="right" dismissOnClick>{button}</Tooltip> : button
 }

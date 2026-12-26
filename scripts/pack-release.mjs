@@ -12,7 +12,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { generateReleaseManifest, sha256Hex } from './generate-release-manifest.mjs'
@@ -257,6 +257,10 @@ function smokeTestFull(extractedDir, expectedVersion) {
   const tmpHome = mkdtempSync(join(dirname(extractedDir), 'harbor-smoke-home-'))
   const env = { ...process.env, HARBOR_HOME: tmpHome, HARBOR_WS_PORT: '0' }
   try {
+    const adapterDirs = readdirSync(join(extractedDir, 'agent-adapters', 'dist'))
+    if (adapterDirs.some(name => name.endsWith('-adapter'))) {
+      throw new Error('Unexpected packaged adapter: ' + adapterDirs.join(', '))
+    }
     const verOut = execFileSync(process.execPath, ['cli/dist/index.js', '--version'], {
       cwd: extractedDir,
       env,
@@ -337,7 +341,12 @@ async function packTarget({
       }
       mkdirSync(join(stageDir, wsPkg), { recursive: true })
       cpSync(join(rootDir, wsPkg, 'package.json'), join(stageDir, wsPkg, 'package.json'))
-      cpSync(distSrc, join(stageDir, wsPkg, 'dist'), { recursive: true })
+      // Official adapters ship as independent plugins, including in development.
+      cpSync(distSrc, join(stageDir, wsPkg, 'dist'), {
+        recursive: true,
+        filter: (src) => wsPkg !== 'agent-adapters' ||
+          !/^(acp|antigravity|claude|codex|generic-pty)-adapter$/.test(relative(distSrc, src))
+      })
     }
 
     if (spec.includeFrontend) {

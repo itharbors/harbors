@@ -7,6 +7,7 @@ import { DefaultsContext, useDefaults } from '../../state-settings/index.js'
 import { computeQuotaAlertTone, formatQuotaPercent, QuotaCard } from './QuotaMenu.js'
 import { AgentInstall } from '../../agent-ui/index.js'
 import { AgentManagementDialog } from './AgentAdaptersPage.js'
+import { UsageStats } from './UsageStats.js'
 import './agents-page.css'
 
 const HOST_DETAIL = '@host'
@@ -43,6 +44,7 @@ export function AgentsPage({ active, hosts = [], localName, activeHost = '' }: {
   const slots = usePageShellSlots()
   const selection = active ? slots?.navigation?.selection : undefined
   const [dialog, setDialog] = useState<{ host: string; kind?: string }>()
+  const [utc, setUtc] = useState(false)
   const [chosenKind, setChosenKind] = useState<string>()
   const [chosenHost, setChosenHost] = useState(activeHost)
   const [folded, setFolded] = useState<Record<string, boolean>>({})
@@ -172,6 +174,7 @@ export function AgentsPage({ active, hosts = [], localName, activeHost = '' }: {
             title={l('尚未安装 Agent 插件', 'No agent plugins installed')}
             description={plugins.snapshot.canManageLocal ? t('agentModal.noAgentsDesc') : l('请联系主机管理员安装插件。', 'Ask the host administrator to install plugins.')}
           />}
+          {!offline && <UsageStats utc={utc} setUtc={setUtc} host={host} names={names} onSelect={id => navigate(id, host)} />}
         </> : kind && names.has(kind) ? <>
           <header>
             <h2>{names.get(kind)}</h2>
@@ -188,6 +191,7 @@ export function AgentsPage({ active, hosts = [], localName, activeHost = '' }: {
             </>}
           </dl>
           {agent && !offline && <AgentInstall host={host} hostName={current?.name} entry={agent} mode="agent" />}
+          {!offline && <UsageStats utc={utc} setUtc={setUtc} host={host} names={names} kind={kind} onSelect={id => navigate(id, host)} />}
           {!offline && quota?.error && <Banner variant="danger">{quota.error}</Banner>}
           {snapshot ? <QuotaCard snapshot={snapshot} nowMs={now} locale={locale} t={t}
             refreshing={!!quota?.loading || quota?.refreshingKind === kind}

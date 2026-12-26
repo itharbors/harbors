@@ -64,7 +64,7 @@ describe('Task prefill empty-session gating & in-flight draft cleanup', () => {
     el.dispatchEvent(new Event('input', { bubbles: true }))
   }
 
-  it('applies latest task prefill only on fresh 0-turn dormant sessions, handles late prefill arrival, and never overwrites manual drafts', async () => {
+  it('ignores task prefills on fresh sessions and preserves manual drafts', async () => {
     const sid = 'sess_empty_1'
     const record = makeRecord(sid, { status: 'dormant' })
     useAgentsStore.getState().seedFromSession(record)
@@ -75,18 +75,29 @@ describe('Task prefill empty-session gating & in-flight draft cleanup', () => {
     })
     expect(textarea().value).toBe('')
 
-    // Late task prefill arrives -> immediately populates empty session without writing harbor.draft.*
+    act(() => useAgentsStore.setState({ historyBySession: {
+      [sid]: { configReady: true, loading: false, loadingOlder: false, hasOlder: false,
+        partialStart: false, incomplete: false, error: null, approvals: [] }
+    } }))
+    const examples = document.querySelectorAll('.hb-chat__starter-example')
+    expect(examples).toHaveLength(3)
+    for (const example of examples) {
+      expect(example.tagName).toBe('SPAN')
+      expect(example.closest('button, v-button, [role="button"]')).toBeNull()
+    }
+
+    // Late task prefill arrives -> leaves the session empty without writing harbor.draft.*
     await act(async () => {
       setSessionTaskPrefill(sid, '# Task v1\nInitial description')
     })
-    expect(textarea().value).toBe('# Task v1\nInitial description')
+    expect(textarea().value).toBe('')
     expect(Object.keys(localStorage).some((k) => k.startsWith('harbor.draft.'))).toBe(false)
 
     // Task description is edited in TaskCenter before user touches chat -> empty session updates to v2
     await act(async () => {
       setSessionTaskPrefill(sid, '# Task v2\nUpdated description before chat start')
     })
-    expect(textarea().value).toBe('# Task v2\nUpdated description before chat start')
+    expect(textarea().value).toBe('')
 
     // Once user manually types in composer, subsequent task prefill updates do NOT overwrite user's manual draft
     await act(async () => {
@@ -180,7 +191,7 @@ describe('Task prefill empty-session gating & in-flight draft cleanup', () => {
     await act(async () => {
       root.render(<AgentChatPane sessionId={sid} record={record} />)
     })
-    expect(textarea().value).toBe('# Initial task prompt')
+    expect(textarea().value).toBe('')
     await act(async () => {
       setTextarea('Edited first-turn draft before switching tabs')
     })

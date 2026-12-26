@@ -18,7 +18,7 @@
 - `harbors-vX.Y.Z.manifest.json` + `.sig`
 - `SHA256SUMS`
 
-> 内置 5 大 Agent 适配器（`antigravity`、`codex`、`claude`、`acp`、`generic`）的独立免重启热更新包（`<id>-<version>.harbor-agent` + 签名索引 `agents-index.json`）与宿主双包发版解耦，按需通过 `.github/workflows/plugin-release.yml` 与 `pnpm pack:agents`（`scripts/pack-online-agents.mjs`）单独发布，详见第 6 节与 [ADR-0023](./docs/adr/ADR-0023-agent-plugin-packaging-and-hot-update.md)。
+> 官方 5 个 Agent 适配器（`antigravity`、`codex`、`claude`、`acp`、`generic`）的独立免重启热更新包（`<id>-<version>.harbor-agent` + SHA-256 索引 `agents-index.json`）与宿主双包发版解耦，按需通过 `.github/workflows/plugin-release.yml` 与 `pnpm pack:agents`（`scripts/pack-online-agents.mjs`）单独发布，详见第 6 节与 [ADR-0023](./docs/adr/ADR-0023-agent-plugin-packaging-and-hot-update.md)。
 
 ---
 
@@ -88,7 +88,7 @@ node -e "
 
 ## 4. 版本与兼容规则速查
 
-- **产品版本（`version`）**：根包、8 个子包、`HARBOR_VERSION`、`CLI_VERSION` 必须通过 `pnpm bump <X.Y.Z>` 同步一致（`pnpm check:compat` 自动校验防漂移）。5 个内置 Agent 插件（`agent-adapters/*/adapter.json`）各自维护独立的 SemVer 版本号，不随宿主 `pnpm bump` 强绑锁定，支持单插件按需独立发版热更。
+- **产品版本（`version`）**：根包、8 个子包、`HARBOR_VERSION`、`CLI_VERSION` 必须通过 `pnpm bump <X.Y.Z>` 同步一致（`pnpm check:compat` 自动校验防漂移）。5 个官方 Agent 插件（`agent-adapters/*/adapter.json`）各自维护独立的 SemVer 版本号，不随宿主 `pnpm bump` 强绑锁定，支持单插件按需独立发版热更。
 - **构建标识（`buildId`）**：发版打包自动写入 `<version>@<shortSha>` 至 `release-meta.json`，仅用于同源部署检测页面刷新或 CLI/Daemon 偏差，跨部署 `A ↔ B` / `B ↔ B` 不比较 `buildId`。
 - **协议代号（`protocolVersion`）**：普通功能发版无需升代；一旦升代，必须在 `contracts/compat/` 补充相邻 `CompatStep` 并在 `tests/fixtures/compat/` 归档新代样本，`pnpm check:compat` 会强制校验 `1..N` 连续性。
 
@@ -112,11 +112,11 @@ node scripts/verify-release-integrity.mjs \
 
 ---
 
-## 6. 内置 Agent 插件独立热更发布（`plugin-*` / `Agent Plugin Release`）
+## 6. 官方 Agent 插件独立热更发布（`plugin-*` / `Agent Plugin Release`）
 
 当上游 CLI（如 Codex、Claude Code、Antigravity）协议变更需要紧急热修适配器，而无需发布完整宿主双包时：
 
 1. **本地打包**。运行 `pnpm pack:agents --plugin all --out-dir dist-plugins` 生成各插件的压缩包和 `agents-index.json`。索引按版本记录下载地址、文件大小和 SHA-256。可通过 `--plugin codex --existing-index <path>` 单独更新一个条目，合并前检查索引格式。只从可信来源获取旧索引。
 2. **发布与演练**。工作流支持 `plugin-<id>-vX.Y.Z` 和全量 `plugin-vX.Y.Z` 标签。单插件发布从 GitHub Releases 的 `agent-plugins` 读取已有索引，失败时停止。稳定版同步更新滚动索引，预发布版只发布对应标签。手动触发 Agent Plugin Release 仅生成演练产物。
-3. **兼容性**。新插件包与索引不签名。要求 Ed25519 签名的旧宿主无法在线安装新包，应先升级宿主，再发布首份无签名索引。宿主发布清单的签名流程保持不变。
+3. **兼容性**。新插件包与索引不签名。要求 Ed25519 签名的旧宿主无法在线安装新包，应先升级宿主，再发布首份无SHA-256 索引。宿主发布清单的签名流程保持不变。
 4. **验证**。在 Agents 中选择目标主机，打开「安装 Agent」并在线查找，或执行 `harbor agent update --check`。确认版本和下载地址符合预期，再安装并验证热加载。

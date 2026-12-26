@@ -325,6 +325,9 @@ export function SessionPicker<T extends PickerRow>({
         {groups.map(({ key, rows }) => {
           if (!rows.length) return null
           if (bot && (key === 'nav.terminal' || key === 'tools.completedDelegations')) return null
+          if (key === 'tools.sessions') {
+            return <section key={key}>{disclosure(key, t(key), rows, true)}</section>
+          }
           if (
             key === 'tools.older' ||
             key === 'tools.completedDelegations' ||

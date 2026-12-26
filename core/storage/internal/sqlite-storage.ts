@@ -412,7 +412,7 @@ function enforcePrivateDbPermissions(dbPath: string): void {
   }
 }
 
-export function createSqliteStorage(dbPath: string): ISessionStorage & { usageSummary: ReturnType<typeof createUsage>['summary']; defaults: DefaultsStore; attachments: ChatAttachmentStore; queues: ReturnType<typeof createMessageQueues> } {
+export function createSqliteStorage(dbPath: string): ISessionStorage & { readUsage: ReturnType<typeof createUsage>['read']; usageSummary: ReturnType<typeof createUsage>['summary']; defaults: DefaultsStore; attachments: ChatAttachmentStore; queues: ReturnType<typeof createMessageQueues> } {
   if (dbPath !== ':memory:') {
     mkdirSync(dirname(dbPath), { recursive: true, mode: 0o700 })
   }
@@ -703,6 +703,7 @@ export function createSqliteStorage(dbPath: string): ISessionStorage & { usageSu
   return {
     defaults,
     usageSummary: usage.summary,
+    readUsage: usage.read,
     attachments, queues,
     upsertWorkspace(workspace: WorkspaceInfo): void {
       upsertWorkspaceStmt.run(

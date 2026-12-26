@@ -318,7 +318,10 @@ it('renders group actions on Older and Archived in Bot scope (with zero complete
   expect(run).toHaveBeenCalledTimes(2)
   expect(run).toHaveBeenCalledWith('archive', ['older'])
   expect(run).toHaveBeenCalledWith('delete', ['archived'])
-  expect(document.querySelector<HTMLButtonElement | HTMLElementTagNameMap['v-button']>(':is(button, v-button)[aria-expanded="true"]')).toBeNull()
+  // The main Sessions group starts open. Batch actions must leave their own groups closed.
+  for (const action of botGroups) {
+    expect(action.closest('.hb-disclosure__header')?.querySelector('[aria-expanded]')?.getAttribute('aria-expanded')).toBe('false')
+  }
 
   // Project scope still renders standalone Completed Delegations group action
   run.mockClear()

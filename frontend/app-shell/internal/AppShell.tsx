@@ -78,9 +78,7 @@ import {
   type NodeCatalogBridge
 } from '../../state-connection/index.js'
 import {
-  consumeSessionTaskPrefill,
   removeTextDraft,
-  setSessionTaskPrefill,
   useAgentsStore
 } from '../../state-agents/index.js'
 import { subscribeRemoteBotUpdated, useBotsStore } from '../../state-bots/index.js'
@@ -872,16 +870,6 @@ export function AppShell({ plugins = NO_PLUGINS }: { plugins?: readonly ShellPlu
           icon: w.icon
         })),
     [workspaces, network.peerHosts]
-  )
-  const handleSessionTaskPrefill = useCallback(
-    (sessionId: string, prompt: string | null, options?: { readonly consume?: boolean }) => {
-      if (options?.consume) {
-        consumeSessionTaskPrefill(sessionId, prompt ?? undefined)
-      } else {
-        setSessionTaskPrefill(sessionId, prompt)
-      }
-    },
-    []
   )
   const resolveTaskSessionMirror = useCallback(
     (sessionId: string): TaskSessionMirror | undefined => {
@@ -2207,7 +2195,6 @@ export function AppShell({ plugins = NO_PLUGINS }: { plugins?: readonly ShellPlu
                         sessions={pageSessions}
                         onOpenSession={handleSelectSession}
                         onCreateSession={handleCreateTaskSession}
-                        onSessionPrefill={handleSessionTaskPrefill}
                         onOpenSettings={(section, target) => openSettings({ section, target })}
                         resolveSessionMirror={resolveTaskSessionMirror}
                         request={activePage === plugin ? pageRequest : undefined} />)}

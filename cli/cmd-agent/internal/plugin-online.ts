@@ -1,13 +1,8 @@
 import { readdir, readFile } from 'node:fs/promises'
-import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import {
   AgentPluginManifestJsonSchema,
   AgentsIndexV1Schema,
-  BUILTIN_AGENT_KINDS,
-  HARBOR_VERSION,
-  parseSemverTriplet,
-  type BuiltinAgentKind,
   createHarborError,
   describePluginNetworkError,
   DEFAULT_ONLINE_AGENTS_INDEX_URL,
@@ -23,14 +18,6 @@ import {
 import { decodePackageBytes, sha256Hex } from './plugin-crypto.js'
 import { readLinksFile } from './plugin-validate.js'
 
-
-const BUILTIN_ADAPTER_REL_DIRS: Readonly<Record<BuiltinAgentKind, string>> = {
-  antigravity: 'antigravity-adapter',
-  codex: 'codex-adapter',
-  claude: 'claude-adapter',
-  acp: 'acp-adapter',
-  generic: 'generic-pty-adapter'
-}
 
 export async function fetchBoundedOnlineBytes(
   rawUrl: string,
@@ -294,52 +281,11 @@ export async function downloadAndVerifyOnlinePackageLocal(
   return decoded
 }
 
-async function readBundledBuiltinVersions(): Promise<ReadonlyMap<BuiltinAgentKind, string>> {
-  const out = new Map<BuiltinAgentKind, string>()
-  const selfDir = path.dirname(fileURLToPath(import.meta.url))
-  const searchRoots: string[] = []
-  let cursor = selfDir
-  for (let depth = 0; depth < 6; depth += 1) {
-    const parent = path.dirname(cursor)
-    if (parent === cursor) break
-    searchRoots.push(parent)
-    cursor = parent
-  }
-
-  for (const builtinId of BUILTIN_AGENT_KINDS) {
-    const subDir = BUILTIN_ADAPTER_REL_DIRS[builtinId]
-    let resolvedVersion: string | undefined
-    for (const rootCandidate of searchRoots) {
-      for (const candidatePath of [
-        path.join(rootCandidate, 'agent-adapters', 'dist', subDir, 'adapter.json'),
-        path.join(rootCandidate, 'agent-adapters', subDir, 'adapter.json')
-      ]) {
-        try {
-          const raw = JSON.parse(await readFile(candidatePath, 'utf8')) as { version?: unknown }
-          if (typeof raw?.version === 'string' && parseSemverTriplet(raw.version) !== null) {
-            resolvedVersion = raw.version.trim()
-            break
-          }
-        } catch {
-          // continue searching candidate roots
-        }
-      }
-      if (resolvedVersion) break
-    }
-    out.set(builtinId, resolvedVersion ?? HARBOR_VERSION)
-  }
-  return out
-}
-
 export async function readOfflineLocalVersions(
   agentsDir: string,
   linksFilePath: string
 ): Promise<ReadonlyMap<string, string>> {
   const versions = new Map<string, string>()
-  const builtinVersions = await readBundledBuiltinVersions()
-  for (const builtinId of BUILTIN_AGENT_KINDS) {
-    versions.set(builtinId, builtinVersions.get(builtinId) ?? HARBOR_VERSION)
-  }
   try {
     const entries = await readdir(agentsDir, { withFileTypes: true })
     for (const entry of entries) {

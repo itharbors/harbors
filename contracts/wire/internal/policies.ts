@@ -66,6 +66,16 @@ const schemas = {
   'agent.plugins': AgentPluginsParamsSchema,
   'hub.status': z.object({}).strict(),
   'hub.manage': HubManageParamsSchema,
+  'agent.usage': z.object({
+    startDay: z.number().int().min(0).max(100000),
+    days: z.number().int().min(1).max(366),
+    dayStartsMs: z.array(z.number().int().safe()).max(367).optional(),
+    agentKind: token.optional()
+  }).strict().refine(({ startDay, days, dayStartsMs: bounds }) => !bounds || (
+    bounds.length === days + 1 && bounds.every((ms, i) =>
+      Math.abs(ms - (startDay + i) * 86400000) <= 14 * 3600000 &&
+      (!i || ms >= bounds[i - 1]!))
+  )),
   'agent.quota': z.object({
     agentKind: token.optional(),
     refresh: z.boolean().optional()
@@ -125,6 +135,20 @@ export interface RequestResults {
   'agent.plugins': AgentPluginsResult
   'hub.status': HubStatus
   'hub.manage': HubStatus & { readonly invite?: HubInviteResult }
+  'agent.usage': {
+    sessions: number
+    backfilling: boolean
+    deferredSessions: number
+    rows: readonly {
+      day: number
+      agentKind: string | null
+      turns: number
+      input: number | null
+      output: number | null
+      cache: number | null
+      unknown: number
+    }[]
+  }
   'agent.quota': { readonly quotas: readonly AgentQuotaSnapshot[] }
   'daemon.autostart': DaemonAutostartResult
   'diagnostics.read': DiagnosticsSnapshot
@@ -170,7 +194,7 @@ export interface RequestPolicy {
 const reads = new Set<RpcMethod>([
   'worker.bots','worker.list','worker.get','worker.dispatches',
   'resource.read', 'settings.read', 'hello', 'daemon.status', 'diagnostics.read', 'hub.status', 'node.status', 'workspace.directories', 'workspace.files', 'workspace.list',
-  'session.list', 'session.history', 'session.get', 'session.capabilities', 'agent.catalog', 'agent.commands', 'agent.quota', 'agent.listExternal',
+  'session.list', 'session.history', 'session.get', 'session.capabilities', 'agent.catalog', 'agent.commands', 'agent.quota', 'agent.usage', 'agent.listExternal',
   'agent.readSummary', 'agent.waitTurn', 'agent.history', 'agent.subscribe', 'agent.unsubscribe',
   'task.list', 'task.syncLog', 'task.unmergePreview', 'bot.list', 'bot.getMemory', 'evolution.status'
 ])
@@ -238,6 +262,7 @@ const RPC_AUTHZ_RULES: Readonly<Record<RpcMethod, AuthzActionRule>> = Object.fre
     subActions: COMPOSITE_SUB_ACTION_RULES[RPC_METHOD.AGENT_PLUGINS]
   }),
   [RPC_METHOD.AGENT_COMMANDS]: Object.freeze({ access: 'personal', isWrite: false, resourceKind: 'session' }),
+  [RPC_METHOD.AGENT_USAGE]: Object.freeze({ access: 'personal', isWrite: false, resourceKind: 'system' }),
   [RPC_METHOD.AGENT_QUOTA]: Object.freeze({ access: 'personal', isWrite: false, resourceKind: 'system' }),
   [RPC_METHOD.WORKER_SET_KEEP_ALIVE]: Object.freeze({ access: 'personal', isWrite: true, resourceKind: 'session' }),
   [RPC_METHOD.WORKER_RESOLVE]: Object.freeze({ access: 'personal', isWrite: false, resourceKind: 'bot' }),

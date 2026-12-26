@@ -298,7 +298,7 @@ export function TaskNewSessionPopover({
           )}
         </div>
         <p className="task-session-picker__hint">
-          {l('自动关联到当前任务，并将任务内容预填进新对话输入框', 'Links to this task and pre-fills task details in the chat input')}
+          {l('新会话将自动关联到当前任务', 'The new session will be linked to this task')}
         </p>
       </div>
     </ActionSurface>

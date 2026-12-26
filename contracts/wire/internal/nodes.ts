@@ -53,6 +53,7 @@ export const NodeOperation = z.discriminatedUnion('op', [
         'agent.plugins',
         'agent.commands',
         'agent.quota',
+        'agent.usage',
         'agent.create',
         'agent.listExternal',
         'agent.importExternal',

@@ -6,7 +6,7 @@ import {
 import { resolveInstantProjectLaunch } from '../../agent-ui/index.js'
 import { useT } from '../../design-system/index.js'
 import { sharedProtocolClient } from '../../protocol-client/index.js'
-import { setSessionTaskPrefill, useAgentsStore } from '../../state-agents/index.js'
+import { useAgentsStore } from '../../state-agents/index.js'
 import { useBotsStore } from '../../state-bots/index.js'
 import type { useDefaults } from '../../state-settings/index.js'
 import { useTerminalsStore } from '../../state-terminals/index.js'
@@ -77,7 +77,6 @@ export function useSessionCommands(context: Context) {
             useBotsStore.getState().error || t('pageSession.createBotChatFailed')
           )
         }
-        if (req.prefillPrompt) setSessionTaskPrefill(created.sessionId, req.prefillPrompt)
         useTerminalsStore.getState().applySessionEvent({ type: 'session.created', session: created })
         return ok(created)
       }
@@ -148,7 +147,6 @@ export function useSessionCommands(context: Context) {
           useAgentsStore.getState().error || t('pageSession.createProjectChatFailed')
         )
       }
-      if (req.prefillPrompt) setSessionTaskPrefill(created.sessionId, req.prefillPrompt)
       useTerminalsStore.getState().applySessionEvent({ type: 'session.created', session: created })
       return ok(created)
     },

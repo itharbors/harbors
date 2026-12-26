@@ -58,6 +58,7 @@ describe('RPC dispatcher agent.quota & quota event broadcast', () => {
     } as unknown as IWorkspaceService
 
     const dispatcher = createRpcDispatcher({
+      readUsage: storage.readUsage,
       workspaceService,
       sessionService,
       ptyRuntime,
@@ -91,6 +92,14 @@ describe('RPC dispatcher agent.quota & quota event broadcast', () => {
     }
     dispatcher.handler.onConnect(conn)
 
+    const report = await dispatcher.handler.onRpcRequest(conn, {
+      id: 'usage', method: RPC_METHOD.AGENT_USAGE, params: { startDay: 0, days: 366 }
+    })
+    expect(report.result).toEqual({ sessions: 0, rows: [], backfilling: false, deferredSessions: 0 })
+    const invalid = await dispatcher.handler.onRpcRequest(conn, {
+      id: 'usage-invalid', method: RPC_METHOD.AGENT_USAGE, params: { startDay: 0, days: 367 }
+    })
+    expect(invalid.error?.code).toBe('INVALID_ARGUMENT')
     const res = await dispatcher.handler.onRpcRequest(conn, {
       id: 'req-1',
       method: RPC_METHOD.AGENT_QUOTA,
