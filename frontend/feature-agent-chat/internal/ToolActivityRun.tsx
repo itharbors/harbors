@@ -189,7 +189,17 @@ function describeToolCall(tool: AgentToolCallModel, t: TranslatorFn): ToolDescri
   }
 }
 
-function summarizeRunBreakdown(tools: readonly AgentToolCallModel[], t: TranslatorFn): string {
+export function describeRunningTool(tool: AgentToolCallModel, t: TranslatorFn): string {
+  switch (describeToolCall(tool, t).category) {
+    case 'command': return t('tool.runningCommand')
+    case 'read': return t('tool.runningRead')
+    case 'edit': return t('tool.runningEdit')
+    case 'search': return t('tool.runningSearch')
+    default: return t('tool.runningEllipsis')
+  }
+}
+
+export function summarizeRunBreakdown(tools: readonly AgentToolCallModel[], t: TranslatorFn): string {
   const counts: Record<ToolCategory, number> = {
     read: 0,
     search: 0,

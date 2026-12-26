@@ -439,8 +439,8 @@ describe('Running turn UI visibility, streaming cursor idle convergence & workbl
       let wb = host.querySelector('.hb-chat-workblock')!
       expect(wb.classList.contains('hb-chat-workblock--failed')).toBe(false)
       expect(wb.querySelector('.hb-chat-workblock__spinner--failed')).toBeNull()
-      // Active multi-step workblock has its own header spinner, so bottom .hb-chat__working does not duplicate
-      expect(host.querySelector('.hb-chat__working')).toBeNull()
+      // The live phase remains visible below the summary
+      expect(host.querySelector('.hb-chat__working')).not.toBeNull()
 
       // Case 2: Intermediate tool failed, subsequent tool completed -> settled header is green/ok checkmark
       act(() => {
@@ -466,7 +466,7 @@ describe('Running turn UI visibility, streaming cursor idle convergence & workbl
       wb = host.querySelector('.hb-chat-workblock')!
       expect(wb.classList.contains('hb-chat-workblock--failed')).toBe(false)
       expect(wb.querySelector('.hb-chat-workblock__status .hb-chat-tool__glyph--ok')).not.toBeNull()
-      expect(wb.querySelector('.hb-chat-tool__trigger--failed')).not.toBeNull()
+      expect(wb.querySelector('.hb-chat-workblock__failures')).not.toBeNull()
 
       // Case 3: Last tool step failed (even if followed by a thinking step) -> header IS marked failed with red cross
       act(() => {
@@ -502,7 +502,7 @@ describe('Running turn UI visibility, streaming cursor idle convergence & workbl
       expect(
         wb.querySelector('.hb-chat-workblock__status .hb-chat-tool__glyph--failed')
       ).not.toBeNull()
-      expect(wb.querySelector('.hb-chat-tool__trigger--failed')).not.toBeNull()
+      expect(wb.querySelector('.hb-chat-workblock__failures')).not.toBeNull()
     } finally {
       act(() => root.unmount())
     }

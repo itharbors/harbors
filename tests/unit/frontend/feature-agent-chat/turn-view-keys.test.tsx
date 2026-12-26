@@ -52,7 +52,7 @@ describe('turn activity timeline', () => {
     updatedAtMs: 0
   }
 
-  it('keeps multi-step workblocks in a zero-collapse preview window and expands full timeline on click', () => {
+  it('keeps multi-step workblocks collapsed and expands full timeline on click', () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     const host = document.createElement('div')
     const root = createRoot(host)
@@ -88,10 +88,15 @@ describe('turn activity timeline', () => {
       expect(triggers[0]?.textContent).toMatch(/Worked for 1\.5s · 2 steps|用时 1\.5 秒 · 2 个步骤/)
       expect(triggers[1]?.textContent).toMatch(/Worked for 2\.0s · 2 steps|用时 2\.0 秒 · 2 个步骤/)
 
+      expect(host.querySelector('.hb-chat-workblock__viewport')).toBeNull()
+      act(() => {
+        triggers[0]!.click()
+        triggers[1]!.click()
+      })
       const viewports = host.querySelectorAll('.hb-chat-workblock__viewport')
       expect(viewports).toHaveLength(2)
-      expect(viewports[0]?.getAttribute('data-rows')).toBe('2')
-      expect(viewports[1]?.getAttribute('data-rows')).toBe('2')
+      expect(viewports[0]?.children).toHaveLength(2)
+      expect(viewports[1]?.children).toHaveLength(2)
 
       // Verify exact sequence order, merged thinking duration, and path verb detection
       expect(host.innerHTML).toMatch(
@@ -99,10 +104,6 @@ describe('turn activity timeline', () => {
       )
       expect(host.innerHTML).not.toContain('Edited')
 
-      act(() => {
-        triggers[0]!.click()
-        triggers[1]!.click()
-      })
       expect(triggers[0]?.getAttribute('aria-expanded')).toBe('true')
       expect(triggers[1]?.getAttribute('aria-expanded')).toBe('true')
     } finally {
@@ -111,7 +112,7 @@ describe('turn activity timeline', () => {
     }
   })
 
-  it('caps running >3-step workblocks to the latest 3 rows with top fade mask, keeps 3 rows on completion, and replaces unknown tool names', () => {
+  it('keeps details folded and surfaces failures while running and after completion', () => {
     const runningHtml = renderToStaticMarkup(
       <TurnView
         active
@@ -155,14 +156,14 @@ describe('turn activity timeline', () => {
       />
     )
     expect(runningHtml).toMatch(/Running · 5 steps|正在执行 · 5 个步骤/)
-    expect(runningHtml).toContain('hb-chat-workblock__viewport--faded')
+    expect(runningHtml).toContain('hb-chat-workblock__failures')
     expect(runningHtml).not.toContain('plan 1')
     expect(runningHtml).not.toContain('Subagent check')
-    expect(runningHtml).toContain('python3 broken.py')
-    expect(runningHtml).toContain('plan 2')
-    expect(runningHtml).toContain('final.ts')
+    expect(runningHtml).not.toContain('python3 broken.py')
+    expect(runningHtml).not.toContain('plan 2')
+    expect(runningHtml).not.toContain('final.ts')
 
-    // Once completed with an assistant reply, keeps 3-row preview without auto-expanding error stack and uses fallback for unknown tool
+    // Once completed with an assistant reply, keeps the failure count visible without expanding the error stack
     const finishedHtml = renderToStaticMarkup(
       <TurnView
         active={false}
@@ -200,7 +201,7 @@ describe('turn activity timeline', () => {
       />
     )
     expect(finishedHtml).toMatch(/Worked for 21s · 3 steps|用时 21 秒 · 3 个步骤/)
-    expect(finishedHtml).toContain('hb-chat-tool__trigger--failed')
+    expect(finishedHtml).toContain('hb-chat-workblock__failures')
     expect(finishedHtml).not.toContain('Traceback: huge error stack')
     expect(finishedHtml).not.toContain('unknown')
   })
@@ -220,8 +221,8 @@ describe('turn activity timeline', () => {
       />
     )
     expect(html).toMatch(/Worked for 1\.0s · 2 steps|用时 1\.0 秒 · 2 个步骤/)
-    expect(html).toContain('Read')
-    expect(html).toContain('find .')
+    expect(html).toContain('1 read')
+    expect(html).not.toContain('find .')
     expect(html).not.toContain('hb-chat-activity__summary')
     expect(html).not.toContain('hb-chat-activity__list')
   })
@@ -239,6 +240,6 @@ describe('turn activity timeline', () => {
         }}
       />
     )
-    expect(html).toMatch(/Interrupted.*hb-chat-reasoning__label--active/s)
+    expect(html).toMatch(/Interrupted.*Thinking/s)
   })
 })
