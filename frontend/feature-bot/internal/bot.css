@@ -53,9 +53,8 @@
   --mascot-eye: var(--mascot-idle-eye);
   --mascot-halo: transparent;
 
-  position: absolute;
-  right: 20px;
-  top: -23px;
+  position: relative;
+  flex: none;
   -webkit-tap-highlight-color: transparent;
   z-index: 4;
   display: inline-flex;
@@ -190,8 +189,17 @@
   transform: translateY(-2.5px);
 }
 
-.hb-worker-mascot__head-base {
-  stroke: var(--mascot-stroke);
+/* Keep the lower edge at the paws while the 15.5-unit shell rises by 2.5. */
+.hb-worker-mascot__head {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  transition: transform var(--motion-normal) var(--ease-ui);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hb-worker-perch:is(:hover, :focus-visible, .hb-worker-perch--open, [data-state='open']) .hb-worker-mascot__head {
+    transform: scaleY(calc(18 / 15.5));
+  }
 }
 
 .hb-worker-mascot__antenna-halo {
@@ -301,10 +309,9 @@
   }
 }
 
-@media (max-width: 760px) {
-  .hb-worker-perch {
-    right: 16px;
-  }
+.hb-worker-perch[aria-hidden='true'] {
+  pointer-events: none;
+  cursor: default;
 }
 
 /* ---------- Floating Worker List Popover (Cleanly Above Peeking Head) ---------- */

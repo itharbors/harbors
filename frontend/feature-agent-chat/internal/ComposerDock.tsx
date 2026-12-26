@@ -738,7 +738,36 @@ export function ComposerDock({
     })
   }
 
+  // Keep open selects mounted when a split pane resizes. Measure again on close.
   const anyOverlayOpen = openSelectIds.size > 0 || configOpen
+  const footerLeftRef = useRef<HTMLDivElement>(null)
+  const [footerWidth, setFooterWidth] = useState<number | null>(null)
+  useEffect(() => {
+    const footer = footerLeftRef.current
+    if (!inlineConfig || !visible || !footer || anyOverlayOpen) return
+    const measure = () => {
+      if (footer.clientWidth > 0) setFooterWidth(footer.clientWidth)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(footer)
+    return () => observer.disconnect()
+  }, [inlineConfig, visible, minimalSideChat, anyOverlayOpen])
+
+  // Measure the space left after send, queue and stop actions, including in split panes.
+  const collapseConfig = inlineConfig && footerWidth !== null &&
+    footerWidth < Math.max(480, 220 + 120 * (configOptions.length - 1))
+  const inlineOptions = collapseConfig
+    ? configOptions.filter(option => resolveConfigCategory(option) === 'model')
+    : configOptions
+  const menuOptions = collapseConfig
+    ? configOptions.filter(option => resolveConfigCategory(option) !== 'model')
+    : configOptions
+  const showConfigMenu = inlineConfig ? collapseConfig && menuOptions.length > 0 : hasConfigTrigger
+  const menuWarning = collapseConfig && menuOptions.some(option =>
+    resolveConfigCategory(option) === 'mode' && normalizePermissionTier(option.currentValue) === 'bypass'
+  )
+
   useEffect(() => {
     const wasOpen = prevOverlayOpenRef.current
     prevOverlayOpenRef.current = anyOverlayOpen
@@ -1297,7 +1326,7 @@ export function ComposerDock({
           {!minimalSideChat && (
           <div className="hb-chat__composer-footer-collapse" aria-hidden={!isComposerExpanded}>
           <div className="hb-chat__composer-footer">
-            <div className="hb-chat__composer-footer-left">
+            <div ref={footerLeftRef} className="hb-chat__composer-footer-left">
               {isComposerExpanded && caps && (
                 <>
                   <input hidden multiple type="file" ref={picker} accept={attachmentAccept(caps)}
@@ -1315,7 +1344,7 @@ export function ComposerDock({
               )}
               {inlineConfig && (configOptions.length > 0 || loadingModels) ? (
                 <ComposerConfigBar
-                  options={configOptions}
+                  options={inlineOptions}
                   permissionReason={permissionReason}
                   loadingModels={loadingModels}
                   disabled={!canConfigure}
@@ -1323,7 +1352,8 @@ export function ComposerDock({
                   onChange={handleConfigChange}
                   onSelectOpenChange={handleSelectOpenChange}
                 />
-              ) : !inlineConfig && hasConfigTrigger ? (
+              ) : null}
+              {showConfigMenu ? (
                 <div className="hb-chat__config-trigger-wrap">
                   <ActionSurface
                     open={configOpen}
@@ -1336,6 +1366,7 @@ export function ComposerDock({
                         type="button"
                         className="hb-chat__config-btn"
                         aria-label={t('chat.configToolbarAria')}
+                        data-warning={menuWarning || undefined}
                         aria-expanded={String(configOpen)}
                         title={t('chat.configToolbarAria')}
                         disabled={hasInteractiveConfig && updatingConfig}
@@ -1353,11 +1384,11 @@ export function ComposerDock({
                           </span>
                         ) : null}
                       </div>
-                      {configOptions.length > 0 || loadingModels ? (
+                      {menuOptions.length > 0 || loadingModels ? (
                         <ComposerConfigBar
-                          options={configOptions}
+                          options={menuOptions}
                           permissionReason={permissionReason}
-                          loadingModels={loadingModels}
+                          loadingModels={!inlineConfig && loadingModels}
                           disabled={!canConfigure}
                           updating={updatingConfig}
                           onChange={handleConfigChange}

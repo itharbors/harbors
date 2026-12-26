@@ -1727,6 +1727,7 @@
   gap: 6px;
 }
 
+.hb-chat__config-sheet .hb-chat__permission-info,
 .hb-chat__config-sheet .hb-select,
 .hb-chat__config-sheet .hb-chat__config-loading-pill {
   width: 100%;
@@ -1977,12 +1978,25 @@
 }
 
 .hb-chat__composer-wrap--with-perch {
-  margin-top: 18px;
+  margin-top: 23px;
 }
 
-@container (max-width: 510px) or (max-height: 430px) {
-  /* Keep the trigger and its 20px SVG overhang inside the scrolling dock. */
-  .hb-chat__composer-wrap--with-perch { margin-top: 43px; }
+.hb-chat__perch-row {
+  position: absolute;
+  inset: -23px 16px auto 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.hb-chat__perch-status {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+
+.hb-chat__composer-wrap[data-autocomplete-open='true'] .hb-chat__perch-row {
+  visibility: hidden;
 }
 
 .hb-chat__autocomplete {
@@ -2208,5 +2222,6 @@
 }
 .hb-chat__permission-info svg { flex-shrink: 0; }
 .hb-chat__permission-info span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hb-chat__config-btn[data-warning],
 .hb-chat__permission-info[data-warning] { border-color: var(--warning-border); background: var(--warning-bg); }
 .hb-chat__permission-detail { max-width: min(275px, 76vw); padding: 10px 12px; font-size: var(--font-size-body); }
