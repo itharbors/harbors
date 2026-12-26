@@ -30,7 +30,7 @@ function fixture(saved = false) {
   const access = vi.fn<typeof lanAccess>().mockResolvedValue({ state: 'unpaired' })
   const clear = vi.fn()
   const update = vi.fn<(state: PairingState) => void>()
-  const session = watchLanAccess(client, access, update, clear, () => saved)
+  const session = watchLanAccess(client, access, update, clear, saved ? () => true : undefined)
   return { access, client, clear, update, setConnection, session }
 }
 
