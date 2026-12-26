@@ -179,6 +179,22 @@ export async function packOnlineAgents(options = {}) {
     }
   }
 
+  const tag = options.releaseTag
+  let stableRelease = false
+  if (tag !== undefined) {
+    if (options.version !== undefined) throw new Error('Cannot override plugin versions for a release tag')
+    const batch = targetPlugin === 'all'
+    const prefix = batch && !tag.startsWith('plugin-all-v') ? 'plugin-v' : `plugin-${targetPlugin}-v`
+    const version = tag.slice(prefix.length)
+    if (!tag.startsWith(prefix) || (!batch && selectedIds.length !== 1) || !contracts.parseSemverTriplet(version)) {
+      throw new Error(`Invalid release tag ${tag} for ${targetPlugin}`)
+    }
+    stableRelease = !version.split('+')[0].includes('-')
+    if (stableRelease && !options.existingIndexPath?.trim()) {
+      throw new Error('Stable releases require the current agents-index.json')
+    }
+  }
+
   const existingEntriesById = new Map()
   if (options.existingIndexPath !== undefined && String(options.existingIndexPath).trim() !== '') {
     const existingAbs = resolve(String(options.existingIndexPath))
@@ -216,6 +232,16 @@ export async function packOnlineAgents(options = {}) {
       versionOverride: options.version,
       baseUrl
     })
+    if (tag !== undefined && targetPlugin !== 'all' && tag !== `plugin-${packed.id}-v${packed.version}`) {
+      throw new Error(`Release tag ${tag} does not match adapter.json for ${packed.id} v${packed.version}`)
+    }
+    if (stableRelease && packed.version.split('+')[0].includes('-')) {
+      throw new Error(`Cannot publish prerelease ${packed.id} v${packed.version} to the stable index`)
+    }
+    const previous = existingEntriesById.get(packed.id)
+    if (stableRelease && previous && contracts.compareSemver(packed.version, previous.version) === -1) {
+      throw new Error(`Refusing to downgrade ${packed.id} from ${previous.version} to ${packed.version}`)
+    }
     const outPath = join(outDir, packed.fileName)
     writeFileSync(outPath, packed.bytes)
     existingEntriesById.set(packed.id, packed.indexEntry)
@@ -267,6 +293,7 @@ async function runCli() {
       'out-dir': { type: 'string' },
       plugin: { type: 'string' },
       version: { type: 'string' },
+      'release-tag': { type: 'string' },
       'base-url': { type: 'string' },
       'existing-index': { type: 'string' }
     }
@@ -276,6 +303,7 @@ async function runCli() {
     rootDir: values.root,
     outDir: values['out-dir'],
     plugin: values.plugin ?? 'all',
+    releaseTag: values['release-tag'],
     version: values.version,
     baseUrl: values['base-url'],
     existingIndexPath: values['existing-index']

@@ -265,7 +265,7 @@ process.stdout.write(${JSON.stringify(`codex-cli ${ver}\n`)});
     }
   })
 
-  it('packs multi-driver built-in adapters using their 0.1.0 adapter.json versions and dynamically loads & runs them via plugin-loader', async () => {
+  it('packs multi-driver built-in adapters using their independent adapter.json versions and dynamically loads & runs them via plugin-loader', async () => {
     const root = await makeTempDir('hb-pack-drivers-')
     const outDir = path.join(root, 'dist-plugins')
     const agentsDir = path.join(root, 'config', 'agents')
@@ -274,7 +274,7 @@ process.stdout.write(${JSON.stringify(`codex-cli ${ver}\n`)});
     await mkdir(wsDir, { recursive: true })
 
 
-    // Omit `version` override so packOnlineAgents reads each adapter.json's own "0.1.0"
+    // Compare each package to its own manifest, independent of the host version.
     const packed = await packOnlineAgents({
       rootDir: process.cwd(),
       outDir,
@@ -283,7 +283,9 @@ process.stdout.write(${JSON.stringify(`codex-cli ${ver}\n`)});
 
     expect(packed.packages).toHaveLength(5)
     for (const pkg of packed.packages) {
-      expect(pkg.version).toBe('0.1.0')
+      const dir = pkg.id === 'generic' ? 'generic-pty-adapter' : `${pkg.id}-adapter`
+      const manifest = JSON.parse(await readFile(path.join('agent-adapters', dir, 'adapter.json'), 'utf8'))
+      expect(pkg.version).toBe(manifest.version)
       expect(existsSync(pkg.outPath)).toBe(true)
       const decoded = decodeHarborAgentPackage(await readFile(pkg.outPath))
       expect(decoded.ok).toBe(true)

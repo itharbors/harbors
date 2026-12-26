@@ -1,7 +1,7 @@
 {
   "id": "codex",
   "displayName": "Codex CLI",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "adapterApiVersion": "1.0",
   "minHarborVersion": "0.1.0",
   "description": "OpenAI coding agent for autonomous code edits and shell commands",

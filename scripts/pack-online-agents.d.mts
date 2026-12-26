@@ -15,6 +15,7 @@ export interface PackedOnlinePackageInfo {
 export interface PackOnlineAgentsOptions {
   readonly rootDir?: string
   readonly outDir?: string
+  readonly releaseTag?: string
   readonly plugin?: string
   readonly version?: string
   readonly baseUrl?: string

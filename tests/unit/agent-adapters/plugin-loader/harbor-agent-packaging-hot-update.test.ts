@@ -17,7 +17,7 @@ import {
   MAX_HARBOR_AGENT_PACKAGE_BYTES
 } from '@harbor/contracts'
 import { runAgentCommand } from '../../../../cli/cmd-agent/index.js'
-import { packOnlineAgents } from '../../../../scripts/pack-online-agents.mjs'
+import { BUILTIN_ADAPTER_DIRS, packOnlineAgents } from '../../../../scripts/pack-online-agents.mjs'
 import { nativeEsmImport } from './native-esm-import.js'
 
 const tempDirs: string[] = []
@@ -39,6 +39,32 @@ afterEach(async () => {
 })
 
 describe('ADR-0023: .harbor-agent packaging, zero-cache <sha256>.mjs hot update, dataDir persistence & dynamic ACP delegation', () => {
+  it('checks tagged releases against independent manifests and the stable index', async () => {
+    const root = await makeTempDir('harbor-release-')
+    for (const [id, dir] of Object.entries(BUILTIN_ADAPTER_DIRS)) {
+      const version = ['generic', 'acp'].includes(id) ? '0.1.0' : '0.1.1'
+      await mkdir(path.join(root, dir), { recursive: true })
+      await writeFile(path.join(root, dir, 'adapter.json'), JSON.stringify({
+        id, version, displayName: id, description: id, adapterApiVersion: '1.0', driver: 'pty', defaultCommand: 'sh'
+      }))
+    }
+    const initialAll = await packOnlineAgents({ rootDir: root, outDir: path.join(root, 'newer'), version: '0.2.0' })
+    const release = { rootDir: root, outDir: path.join(root, 'release'), existingIndexPath: initialAll.indexPath }
+    const codex = { ...release, plugin: 'codex', releaseTag: 'plugin-codex-v0.1.1' }
+    const batch = { ...release, plugin: 'all', releaseTag: 'plugin-v0.3.0' }
+    await expect(packOnlineAgents({ ...codex, releaseTag: 'plugin-codex-v0.2.0' })).rejects.toThrow(/does not match adapter.json/)
+    await expect(packOnlineAgents({ ...codex, existingIndexPath: undefined })).rejects.toThrow(/require the current/)
+    await expect(packOnlineAgents(codex)).rejects.toThrow(/Refusing to downgrade codex/)
+    await expect(packOnlineAgents(batch)).rejects.toThrow(/Refusing to downgrade/)
+    const baseline = await packOnlineAgents({ rootDir: root, plugin: 'all', version: '0.1.0', outDir: path.join(root, 'baseline') })
+    const single = await packOnlineAgents({ ...codex, existingIndexPath: baseline.indexPath })
+    expect(single.index.plugins.find(p => p.id === 'codex')?.version).toBe('0.1.1')
+    const mixed = await packOnlineAgents({ ...batch, existingIndexPath: single.indexPath })
+    expect(Object.fromEntries(mixed.packages.map(p => [p.id, p.version]))).toEqual({
+      antigravity: '0.1.1', codex: '0.1.1', claude: '0.1.1', acp: '0.1.0', generic: '0.1.0'
+    })
+  })
+
   it('reports independent streamed bytes across snapshots and prevents duplicate work', async () => {
     const root = await makeTempDir('hb-progress-')
     const streams = new Map<string, ReadableStreamDefaultController<Uint8Array>>()
