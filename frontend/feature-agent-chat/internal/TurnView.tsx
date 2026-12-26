@@ -26,7 +26,7 @@ import {
 import { useResources } from '../../state-resources/index.js'
 import { TurnAttachment } from './AttachmentView.js'
 import { ReasoningDisclosure } from './ReasoningDisclosure.js'
-import { StatusGlyph, ToolStepRow } from './ToolActivityRun.js'
+import { describeRunningTool, StatusGlyph, summarizeRunBreakdown, ToolStepRow } from './ToolActivityRun.js'
 import { formatNumber, hasTurnSubstantiveProgress } from './chat-helpers.js'
 import { formatLiveWholeSeconds, useLiveCountdownSeconds, useLiveElapsedMs } from './live-elapsed.js'
 import { extractMessageExcerpt, parseUserPromptDisplay } from './quote-helpers.js'
@@ -59,6 +59,7 @@ type FlatWorkStep =
 type TurnRenderSegment =
   | {
       readonly kind: 'workblock'
+      readonly planTitle?: string
       readonly key: string
       readonly steps: readonly FlatWorkStep[]
       readonly fallbackEndMs?: number
@@ -141,10 +142,12 @@ function summarizeStepsDurationMs(steps: readonly FlatWorkStep[]): number | unde
 
 function ActivityWorkBlock({
   steps,
+  planTitle,
   isBlockRunning,
   fallbackEndMs
 }: {
   readonly steps: readonly FlatWorkStep[]
+  readonly planTitle?: string
   readonly isBlockRunning: boolean
   readonly fallbackEndMs?: number
 }) {
@@ -153,6 +156,13 @@ function ActivityWorkBlock({
   const [openStepKeys, setOpenStepKeys] = useState<Readonly<Record<string, boolean>>>({})
   const blockStartMs = steps[0]?.start
   const liveElapsedMs = useLiveElapsedMs(isBlockRunning && steps.length >= 2, blockStartMs)
+
+  useEffect(() => {
+    if (!isBlockRunning) {
+      setExpanded(false)
+      setOpenStepKeys(prev => Object.keys(prev).length ? {} : prev)
+    }
+  }, [isBlockRunning])
 
   if (steps.length === 0) return null
 
@@ -185,7 +195,9 @@ function ActivityWorkBlock({
     }
     return undefined
   })()
-  const isWorkBlockFailed = lastToolStep?.tool.status === 'failed'
+  const lastStatus = lastToolStep?.tool.status
+  const isWorkBlockFailed = lastStatus === 'failed'
+  const settledStatus = lastStatus === 'interrupted' || isWorkBlockFailed ? lastStatus : 'completed'
   const boundedFallbackMs =
     fallbackEndMs !== undefined &&
     blockStartMs !== undefined &&
@@ -212,17 +224,12 @@ function ActivityWorkBlock({
         })
       : t('chat.workblockSettledStepsOnly', { count: steps.length })
 
-  const visibleSteps = expanded || steps.length <= 3 ? steps : steps.slice(-3)
-  const previewRows = Math.min(3, steps.length)
-  const showTopFade = !expanded && steps.length > 3
-
+  const tools = steps.flatMap(step => step.kind === 'tool' ? [step.tool] : [])
+  const breakdown = summarizeRunBreakdown(tools, t)
+  const interrupted = tools.some(tool => tool.status === 'interrupted')
+  const failures = tools.filter(tool => tool.status === 'failed').length
   const handleToggleStep = (stepKey: string) => {
-    if (!expanded) {
-      setExpanded(true)
-      setOpenStepKeys((prev) => ({ ...prev, [stepKey]: true }))
-      return
-    }
-    setOpenStepKeys((prev) => ({ ...prev, [stepKey]: !prev[stepKey] }))
+    setOpenStepKeys(prev => ({ ...prev, [stepKey]: !prev[stepKey] }))
   }
 
   return (
@@ -248,50 +255,61 @@ function ActivityWorkBlock({
           />
         ) : (
           <span className="hb-chat-workblock__status" aria-hidden="true">
-            <StatusGlyph status={isWorkBlockFailed ? 'failed' : 'completed'} />
+            <StatusGlyph status={settledStatus} />
           </span>
         )}
-        <span className="hb-chat-workblock__summary hb-tabular">{summaryLabel}</span>
+        <span className="hb-chat-workblock__labels">
+          {planTitle && (
+            <strong className="hb-chat-workblock__title" title={planTitle}>{planTitle}</strong>
+          )}
+          <span className="hb-chat-workblock__summary hb-tabular">{summaryLabel}</span>
+          {breakdown && (
+            <span className="hb-chat-workblock__counts">
+              {breakdown}
+              {interrupted && <span> · {t('tool.statusInterrupted')}</span>}
+              {failures > 0 && (
+                <span className="hb-chat-workblock__failures"> · {t('tool.statusFailed')} × {failures}</span>
+              )}
+            </span>
+          )}
+        </span>
         <span className="hb-chat-workblock__action">
           <span>{expanded ? t('chat.workblockCollapse') : t('chat.workblockExpandAll')}</span>
           <WorkChevron open={expanded} />
         </span>
       </v-button>
 
-      <div
-        className={`hb-chat-workblock__viewport${
-          expanded ? ' hb-chat-workblock__viewport--expanded' : ''
-        }${showTopFade ? ' hb-chat-workblock__viewport--faded' : ''}`}
-        data-rows={expanded ? undefined : previewRows}
-      >
-        {visibleSteps.map((step) => {
-          const stepOpen = expanded && Boolean(openStepKeys[step.key])
-          if (step.kind === 'tool') {
+      {expanded && (
+        <div className="hb-chat-workblock__viewport">
+          {steps.map((step) => {
+            const stepOpen = Boolean(openStepKeys[step.key])
+            if (step.kind === 'tool') {
+              return (
+                <ToolStepRow
+                  key={step.key}
+                  tool={step.tool}
+                  inWorkBlock
+                  open={stepOpen}
+                  onToggle={() => handleToggleStep(step.key)}
+                />
+              )
+            }
             return (
-              <ToolStepRow
+              <ReasoningDisclosure
                 key={step.key}
-                tool={step.tool}
+                text={step.message.text}
+                isActive={step.isStreaming}
+                startedAtMs={step.start}
+                durationMs={step.durationMs}
                 inWorkBlock
+                showExcerpt={!stepOpen}
                 open={stepOpen}
                 onToggle={() => handleToggleStep(step.key)}
               />
             )
-          }
-          return (
-            <ReasoningDisclosure
-              key={step.key}
-              text={step.message.text}
-              isActive={step.isStreaming}
-              startedAtMs={step.start}
-              durationMs={step.durationMs}
-              inWorkBlock
-              showExcerpt={!stepOpen}
-              open={stepOpen}
-              onToggle={() => handleToggleStep(step.key)}
-            />
-          )
-        })}
-      </div>
+          })}
+        </div>
+      )}
     </div>
   )
 }
@@ -304,6 +322,7 @@ type TurnWaitingContext =
   | { readonly kind: 'subagent'; readonly name?: string }
   | { readonly kind: 'step'; readonly title: string }
   | { readonly kind: 'thinking' }
+  | { readonly kind: 'tool'; readonly tool: AgentToolCallModel }
   | { readonly kind: 'response' }
 
 function positiveTimestamp(value: number | undefined): number | undefined {
@@ -653,7 +672,9 @@ function TurnWorkingStatus({
         ? t('chat.workingStep', { title: context.title })
         : context.kind === 'thinking'
           ? t('chat.thinking')
-          : t('chat.waitingResponse')
+          : context.kind === 'tool'
+            ? describeRunningTool(context.tool, t)
+            : t('chat.waitingResponse')
   const showElapsed = elapsedMs >= WORKING_ELAPSED_VISIBLE_MS
 
   return (
@@ -851,14 +872,28 @@ export function TurnView({
   const segments: TurnRenderSegment[] = (() => {
     const built: TurnRenderSegment[] = []
     let pendingSteps: FlatWorkStep[] = []
+    let activePlanTitle: string | undefined
     let workblockOrdinal = 0
     let thinkingOrdinal = 0
     const seenToolIds = new Map<string, number>()
 
     const flushWork = (fallbackEndMs?: number) => {
       if (pendingSteps.length === 0) return
+      let planTitle = activePlanTitle
+      for (const step of pendingSteps) {
+        if (step.kind !== 'tool') continue
+        const tool = step.tool
+        if (tool.status === 'failed' || tool.status === 'interrupted') continue
+        const { id } = normalizeToolIdentifier(tool.toolName, tool.toolKind)
+        const update = inspectStepUpdate(id, parseToolInputRecord(tool.input))
+        if (update.isStepTool) {
+          activePlanTitle = update.inProgressTitle
+          if (activePlanTitle) planTitle = activePlanTitle
+        }
+      }
       built.push({
         kind: 'workblock',
+        planTitle,
         key: `wb:${workblockOrdinal}`,
         steps: pendingSteps,
         fallbackEndMs
@@ -953,7 +988,7 @@ export function TurnView({
       return lastSegment.isStreaming
     }
     if (lastSegment.steps.length >= 2) {
-      return true
+      return false
     }
     const single = lastSegment.steps[0]
     if (!single) return false
@@ -970,14 +1005,24 @@ export function TurnView({
         positiveTimestamp(turn.startedAtMs)
       )
     }
-    const single = lastSegment.steps[0]
+    const latest = lastSegment.steps.at(-1)
     return (
-      positiveTimestamp(single?.end) ??
-      positiveTimestamp(single?.start) ??
+      positiveTimestamp(latest?.end) ??
+      positiveTimestamp(latest?.start) ??
       positiveTimestamp(turn.startedAtMs)
     )
   })()
-  const waitingContext = showBottomWorking ? resolveTurnWaitingContext(turn, segments) : null
+  const waitingContext = ((): TurnWaitingContext | null => {
+    if (!showBottomWorking) return null
+    const context = resolveTurnWaitingContext(turn, segments)
+    if (lastSegment?.kind !== 'workblock' || lastSegment.steps.length < 2) return context
+    if (context.kind === 'subagent') return context
+    const latest = lastSegment.steps.at(-1)
+    if (latest?.kind === 'thinking' && latest.isStreaming) return { kind: 'thinking' }
+    const running = lastSegment.steps.find(step => step.kind === 'tool' && step.tool.status === 'running')
+    if (running?.kind === 'tool') return { kind: 'tool', tool: running.tool }
+    return { kind: 'response' }
+  })()
 
   const parsedPrompt = turn.userPrompt ? parseUserPromptDisplay(turn.userPrompt) : null
   const userExcerpt = parsedPrompt?.body ? extractMessageExcerpt(parsedPrompt.body) : null
@@ -1111,6 +1156,7 @@ export function TurnView({
           return (
             <ActivityWorkBlock
               key={seg.key}
+              planTitle={seg.planTitle}
               steps={seg.steps}
               isBlockRunning={isBlockRunning}
               fallbackEndMs={seg.fallbackEndMs}

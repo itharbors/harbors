@@ -25,7 +25,7 @@ function makeTool(
   }
 }
 
-describe('Borderless 3-row workblock window & live elapsed timer', () => {
+describe('Workblock summary & live elapsed timer', () => {
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     setLocale('zh')
@@ -75,236 +75,49 @@ describe('Borderless 3-row workblock window & live elapsed timer', () => {
     }
   })
 
-  it('locks preview viewport height to 2 rows for 2 steps and 3 rows (with top fade only >3) for 3..N steps, and never collapses when completed', () => {
+  it('summarizes the plan and tool attempts, exposes failures and folds details on completion', () => {
     const host = document.createElement('div')
     const root = createRoot(host)
-    try {
-      // 2 steps: data-rows="2", no fade mask
-      act(() => {
-        root.render(
-          <TurnView
-            active
-            turn={{
-              turnId: 'two-steps',
-              startedAtMs: 1000,
-              status: 'running',
-              messages: [],
-              tools: [makeTool(1), makeTool(2, { status: 'running', finishedAtMs: undefined })]
-            }}
-          />
-        )
-      })
-      let viewport = host.querySelector('.hb-chat-workblock__viewport')!
-      expect(viewport.getAttribute('data-rows')).toBe('2')
-      expect(viewport.classList.contains('hb-chat-workblock__viewport--faded')).toBe(false)
-      expect(viewport.children).toHaveLength(2)
-
-      // 3 steps: data-rows="3", still no fade mask because all 3 fit
-      act(() => {
-        root.render(
-          <TurnView
-            active
-            turn={{
-              turnId: 'three-steps',
-              startedAtMs: 1000,
-              status: 'running',
-              messages: [],
-              tools: [
-                makeTool(1),
-                makeTool(2),
-                makeTool(3, { status: 'running', finishedAtMs: undefined })
-              ]
-            }}
-          />
-        )
-      })
-      viewport = host.querySelector('.hb-chat-workblock__viewport')!
-      expect(viewport.getAttribute('data-rows')).toBe('3')
-      expect(viewport.classList.contains('hb-chat-workblock__viewport--faded')).toBe(false)
-      expect(viewport.children).toHaveLength(3)
-
-      // 6 steps while running (including multi-line thinking & a failed tool): strictly capped at latest 3 rows + fade mask
-      const sixStepsBase: AgentTurnModel = {
-        turnId: 'six-steps',
-        startedAtMs: 1000,
-        status: 'running',
-        messages: [
-          {
-            messageId: 'th-4',
-            role: 'thinking',
-            text: '第一行旧思考\n### 阶段二\n- 定位 **ComposerDock** 软键盘回车拦截逻辑\n```',
-            startedAtMs: 4000,
-            updatedAtMs: 5800,
-            startSeq: 4
-          }
-        ],
-        tools: [
-          makeTool(1),
-          makeTool(2),
-          makeTool(3),
-          makeTool(5, {
-            toolName: 'bash',
-            input: { cmd: 'pnpm test:broken' },
-            outputSummary: 'Error: huge stack trace should stay folded',
-            status: 'failed',
-            startedAtMs: 5800,
-            finishedAtMs: 8000,
-            startSeq: 5
-          }),
-          makeTool(6, {
-            toolName: 'edit_file',
-            input: { cwd: '/repo', path: '/repo/src/ComposerDock.tsx' },
-            status: 'running',
-            startedAtMs: 8000,
-            finishedAtMs: undefined,
-            startSeq: 6
-          })
-        ]
-      }
-
-      act(() => {
-        root.render(<TurnView active turn={sixStepsBase} />)
-      })
-
-      viewport = host.querySelector('.hb-chat-workblock__viewport')!
-      const head = host.querySelector<HTMLButtonElement>('.hb-chat-workblock__head')!
-      expect(head.textContent).toContain('正在执行 · 6 个步骤')
-      expect(head.textContent).toContain('展开全部')
-      expect(viewport.getAttribute('data-rows')).toBe('3')
-      expect(viewport.classList.contains('hb-chat-workblock__viewport--faded')).toBe(true)
-      expect(viewport.children).toHaveLength(3)
-      // Earlier steps 1..3 are hidden above the 3-row window
-      expect(viewport.textContent).not.toContain('step-1.ts')
-      expect(viewport.textContent).not.toContain('step-3.ts')
-      // Latest 3 steps (thinking #4, failed tool #5, running tool #6) are visible
-      expect(host.querySelector('.hb-chat-reasoning__excerpt')?.textContent).toBe(
-        '定位 ComposerDock 软键盘回车拦截逻辑'
-      )
-      expect(viewport.querySelector('.hb-chat-tool__trigger--failed')).not.toBeNull()
-      expect(viewport.textContent).not.toContain('huge stack trace should stay folded')
-      expect(viewport.textContent).toContain('src/ComposerDock.tsx')
-
-      // Transition to completed + assistant prose: MUST NOT collapse back to 1 row!
-      act(() => {
-        root.render(
-          <TurnView
-            active={false}
-            turn={{
-              ...sixStepsBase,
-              status: 'completed',
-              finishedAtMs: 14_000,
-              messages: [
-                ...sixStepsBase.messages,
-                {
-                  messageId: 'reply-1',
-                  role: 'assistant',
-                  text: '已完成全部修复。',
-                  startedAtMs: 13_000,
-                  updatedAtMs: 14_000,
-                  startSeq: 7
-                }
-              ],
-              tools: sixStepsBase.tools.map((tool) =>
-                tool.toolCallId === 'tool-6'
-                  ? { ...tool, status: 'completed', finishedAtMs: 13_000 }
-                  : tool
-              )
-            }}
-          />
-        )
-      })
-
-      const settledHead = host.querySelector<HTMLButtonElement>('.hb-chat-workblock__head')!
-      const settledViewport = host.querySelector('.hb-chat-workblock__viewport')!
-      expect(settledHead.textContent).toContain('用时 12 秒 · 6 个步骤')
-      expect(settledViewport.getAttribute('data-rows')).toBe('3')
-      expect(settledViewport.classList.contains('hb-chat-workblock__viewport--faded')).toBe(true)
-      expect(settledViewport.children).toHaveLength(3)
-      expect(host.querySelector('.hb-chat__prose')?.textContent).toContain('已完成全部修复。')
-    } finally {
-      act(() => root.unmount())
+    const turn: AgentTurnModel = {
+      turnId: 'summary',
+      startedAtMs: 1000,
+      status: 'running',
+      messages: [],
+      tools: [
+        makeTool(1, {
+          toolName: 'update_plan',
+          input: { plan: [{ status: 'in_progress', step: '检查接口' }] }
+        }),
+        makeTool(2),
+        makeTool(3),
+        makeTool(4, { toolName: 'bash', input: { cmd: 'pnpm test' }, status: 'failed' }),
+        makeTool(5, { status: 'running', finishedAtMs: undefined })
+      ]
     }
-  })
-
-  it('supports top-bar expand/collapse AND one-click row drill-down from the collapsed 3-row preview', () => {
-    const host = document.createElement('div')
-    const root = createRoot(host)
     try {
-      act(() => {
-        root.render(
-          <TurnView
-            active={false}
-            turn={{
-              turnId: 'drill-down',
-              startedAtMs: 1000,
-              finishedAtMs: 6000,
-              status: 'completed',
-              messages: [
-                {
-                  messageId: 'th-4',
-                  role: 'thinking',
-                  text: '第一段详细推理\n最终结论摘要',
-                  startedAtMs: 4000,
-                  updatedAtMs: 5000,
-                  startSeq: 4
-                }
-              ],
-              tools: [
-                makeTool(1),
-                makeTool(2),
-                makeTool(3),
-                makeTool(5, {
-                  toolName: 'bash',
-                  input: { cmd: 'pnpm check:arch' },
-                  outputSummary: '726 modules checked, 0 violations',
-                  startedAtMs: 5000,
-                  finishedAtMs: 6000,
-                  startSeq: 5
-                })
-              ]
-            }}
-          />
-        )
-      })
-
-      const head = () => host.querySelector<HTMLButtonElement>('.hb-chat-workblock__head')!
-      const viewport = () => host.querySelector('.hb-chat-workblock__viewport')!
-
-      // Initially collapsed at 3 rows
-      expect(head().getAttribute('aria-expanded')).toBe('false')
-      expect(viewport().children).toHaveLength(3)
-      expect(host.querySelector('.hb-chat-tool__details')).toBeNull()
-
-      // Click directly on the bash row inside the collapsed 3-row preview -> expands workblock AND opens bash details!
-      const previewToolTriggers = host.querySelectorAll<HTMLButtonElement>('.hb-chat-tool__trigger')
-      const bashTriggerInPreview = previewToolTriggers[previewToolTriggers.length - 1]!
-      act(() => bashTriggerInPreview.click())
-
-      expect(head().getAttribute('aria-expanded')).toBe('true')
-      expect(head().textContent).toContain('收起')
-      expect(viewport().classList.contains('hb-chat-workblock__viewport--expanded')).toBe(true)
-      expect(viewport().classList.contains('hb-chat-workblock__viewport--faded')).toBe(false)
-      expect(viewport().children).toHaveLength(5)
-      const openDetails = host.querySelectorAll('.hb-chat-tool__details')
-      expect(openDetails).toHaveLength(1)
-      expect(openDetails[0]?.textContent).toContain('726 modules checked, 0 violations')
-
-      // Collapse via top bar -> returns to clean 3-row single-line preview (details hidden in preview)
-      act(() => head().click())
-      expect(head().getAttribute('aria-expanded')).toBe('false')
-      expect(viewport().getAttribute('data-rows')).toBe('3')
-      expect(viewport().children).toHaveLength(3)
-      expect(host.querySelector('.hb-chat-tool__details')).toBeNull()
-
-      // One-click drill-down on the thinking preview row -> expands workblock AND opens full thinking text!
-      const thinkingTriggerInPreview = host.querySelector<HTMLButtonElement>(
-        '.hb-chat-reasoning__trigger'
-      )!
-      act(() => thinkingTriggerInPreview.click())
-      expect(head().getAttribute('aria-expanded')).toBe('true')
-      expect(host.querySelector('.hb-chat-reasoning__content')?.textContent).toContain(
-        '第一段详细推理'
-      )
+      act(() => root.render(<TurnView active turn={turn} />))
+      const head = host.querySelector<HTMLButtonElement>('.hb-chat-workblock__head')!
+      expect(head.textContent).toContain('检查接口')
+      expect(head.textContent).toContain('3 次读取')
+      expect(head.textContent).toContain('失败 × 1')
+      expect(host.querySelector('.hb-chat__working')?.textContent).toContain('正在读取文件')
+      expect(host.textContent).not.toContain('pnpm test')
+      act(() => head.click())
+      const rows = host.querySelectorAll<HTMLButtonElement>('.hb-chat-tool__trigger')
+      expect(rows).toHaveLength(5)
+      act(() => rows[3]!.click())
+      expect(host.textContent).toContain('output-for-step-4')
+      act(() => head.click())
+      expect(host.querySelector('.hb-chat-workblock__viewport')).toBeNull()
+      act(() => head.click())
+      act(() => root.render(<TurnView active={false} turn={{
+        ...turn, status: 'completed', tools: [...turn.tools.slice(0, 4), makeTool(5)]
+      }} />))
+      expect(head.getAttribute('aria-expanded')).toBe('false')
+      expect(head.textContent).toContain('检查接口')
+      expect(host.querySelector('.hb-chat__working')).toBeNull()
+      act(() => head.click())
+      expect(host.querySelector('.hb-chat-tool__trigger--failed')).not.toBeNull()
     } finally {
       act(() => root.unmount())
     }
@@ -386,6 +199,7 @@ describe('Borderless 3-row workblock window & live elapsed timer', () => {
       }
 
       renderLive(9500, 'running', false)
+      act(() => host.querySelector<HTMLButtonElement>('.hb-chat-workblock__head')!.click())
       expect(vi.getTimerCount()).toBeGreaterThan(0)
       expect(host.querySelector('.hb-chat-workblock__summary')?.textContent).toBe(
         '正在执行 · 2 个步骤 · 9s'
