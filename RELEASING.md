@@ -117,6 +117,6 @@ node scripts/verify-release-integrity.mjs \
 当上游 CLI（如 Codex、Claude Code、Antigravity）协议变更需要紧急热修适配器，而无需发布完整宿主双包时：
 
 1. **本地打包**。运行 `pnpm pack:agents --plugin all --out-dir dist-plugins` 生成各插件的压缩包和 `agents-index.json`。索引按版本记录下载地址、文件大小和 SHA-256。可通过 `--plugin codex --existing-index <path>` 单独更新一个条目，合并前检查索引格式。只从可信来源获取旧索引。
-2. **发布与演练**。工作流支持 `plugin-<id>-vX.Y.Z` 和全量 `plugin-vX.Y.Z` 标签。单插件发布从 GitHub Releases 的 `agent-plugins` 读取已有索引，失败时停止。稳定版同步更新滚动索引，预发布版只发布对应标签。手动触发 Agent Plugin Release 仅生成演练产物。
-3. **兼容性**。新插件包与索引不签名。要求 Ed25519 签名的旧宿主无法在线安装新包，应先升级宿主，再发布首份无SHA-256 索引。宿主发布清单的签名流程保持不变。
+2. **发布与演练**。单插件标签 `plugin-<id>-vX.Y.Z` 必须与对应 `adapter.json` 的 ID 和版本一致。全量标签 `plugin-vX.Y.Z` 只标识批次，各包沿用自己的清单版本。稳定版发布前必须读取 GitHub Releases 中 `agent-plugins` 的现有索引，任一待发布插件版本低于索引记录时中止整个发布。索引缺失或无效时先恢复索引。预发布版只发布对应标签，不修改稳定索引。手动触发 Agent Plugin Release 仅生成演练产物。
+3. **兼容性**。新插件包与索引不签名。要求 Ed25519 签名的旧宿主无法在线安装新包，应先升级宿主，再发布首份无签名的 SHA-256 索引。宿主发布清单的签名流程保持不变。
 4. **验证**。在 Agents 中选择目标主机，打开「安装 Agent」并在线查找，或执行 `harbor agent update --check`。确认版本和下载地址符合预期，再安装并验证热加载。

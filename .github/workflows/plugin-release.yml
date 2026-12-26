@@ -126,8 +126,8 @@ jobs:
                 ;;
             esac
             VERSION="${RAW_VER#v}"
-            EXPLICIT_VERSION="$VERSION"
-            if echo "$VERSION" | grep -q '-'; then
+            EXPLICIT_VERSION=""
+            if [[ "${VERSION%%+*}" == *-* ]]; then
               PRERELEASE="true"
             else
               PRERELEASE="false"
@@ -171,9 +171,9 @@ jobs:
           echo "existing_index_url=$INPUT_EXISTING_INDEX_URL" >> "$GITHUB_OUTPUT"
           echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
 
-      - name: Fetch existing agents-index.json for single-plugin merge
+      - name: Fetch existing agents-index.json for stable release or single-plugin rehearsal
         id: existing_index
-        if: steps.meta.outputs.plugin != 'all'
+        if: (github.event_name == 'push' && steps.meta.outputs.prerelease != 'true') || (github.event_name == 'workflow_dispatch' && steps.meta.outputs.plugin != 'all')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PLUGIN: ${{ steps.meta.outputs.plugin }}
@@ -194,6 +194,7 @@ jobs:
       - name: Pack .harbor-agent bundles and agents-index.json
         env:
           PLUGIN: ${{ steps.meta.outputs.plugin }}
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
           EXPLICIT_VERSION: ${{ steps.meta.outputs.explicit_version }}
           BASE_URL: ${{ steps.meta.outputs.base_url }}
           EXISTING_INDEX_PATH: ${{ steps.existing_index.outputs.path }}
@@ -203,7 +204,9 @@ jobs:
             --base-url "$BASE_URL"
             --out-dir dist-plugins
           )
-          if [ -n "$EXPLICIT_VERSION" ]; then
+          if [ -n "$RELEASE_TAG" ]; then
+            ARGS+=(--release-tag "$RELEASE_TAG")
+          elif [ -n "$EXPLICIT_VERSION" ]; then
             ARGS+=(--version "$EXPLICIT_VERSION")
           fi
           if [ -n "$EXISTING_INDEX_PATH" ]; then

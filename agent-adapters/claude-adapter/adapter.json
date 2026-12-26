@@ -1,7 +1,7 @@
 {
   "id": "claude",
   "displayName": "Claude Code",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "adapterApiVersion": "1.0",
   "minHarborVersion": "0.1.0",
   "description": "Anthropic coding agent for deep codebase reasoning and edits",
