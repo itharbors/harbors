@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import * as network from '../../server/nodes/index.js'
 import { expect, it, onTestFinished, vi } from 'vitest'
@@ -17,7 +17,7 @@ import {
   type WorkspaceInfo
 } from '../../contracts/index.js'
 
-import { delegationFixturePlugin } from './delegation-fixture.js'
+import { delegationFixturePlugin, publishDelegationRelease } from './delegation-fixture.js'
 
 async function bootHost(boot: BootHost, harborHome: string) {
   const agentsDir = join(harborHome, 'config', 'agents')
@@ -377,7 +377,7 @@ it('delegates 1-hop across paired TLS hosts and reconciles remote offline discon
     })
 
     // Remote child Bot finishes its task while ServerB is still offline
-    await writeFile(join(hostB.harborHome, 'release.flag'), 'ALL_GREEN_42', 'utf8')
+    await publishDelegationRelease(join(hostB.harborHome, 'release.flag'), 'ALL_GREEN_42')
     await vi.waitFor(async () => {
       const s = await hostB.call<SessionRecord>(RPC_METHOD.SESSION_GET, { sessionId: remoteLocalId })
       expect(s.status).toBe('idle')

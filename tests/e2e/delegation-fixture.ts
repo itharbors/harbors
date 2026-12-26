@@ -1,3 +1,12 @@
+import { rename, writeFile } from 'node:fs/promises'
+
+// The fixture treats the presence of the flag as a complete reply.
+export async function publishDelegationRelease(flag: string, payload: string): Promise<void> {
+  const pending = flag + '.pending'
+  await writeFile(pending, payload, 'utf8')
+  await rename(pending, flag)
+}
+
 export const delegationFixturePlugin = `
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'

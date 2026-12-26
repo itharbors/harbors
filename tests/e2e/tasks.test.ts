@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { expect, it, vi } from 'vitest'
@@ -13,7 +13,7 @@ import {
   type SessionRecord,
   type TaskRecord
 } from '../../contracts/index.js'
-import { delegationFixturePlugin } from './delegation-fixture.js'
+import { delegationFixturePlugin, publishDelegationRelease } from './delegation-fixture.js'
 import { plugin, writeTrustedSingleFilePlugin } from './task-fixture.js'
 
 it('manages the personal task kanban lifecycle through real CLI, daemon and persistent storage', async () => {
@@ -221,7 +221,7 @@ it('delivers an asynchronous Worker result to the original Bot after --wait time
         timeoutMs: 500
       })
       expect(consumed.ok).toBe(true)
-      await writeFile(release, 'fast result consumed')
+      await publishDelegationRelease(release, 'fast result consumed')
       expect(
         await rpc.call(RPC_METHOD.AGENT_WAIT_TURN, { sessionId: parent, timeoutMs: 3000 })
       ).toMatchObject({ ok: true, value: { status: 'idle' } })
@@ -244,7 +244,7 @@ it('delivers an asynchronous Worker result to the original Bot after --wait time
         timeoutMs: 10
       })
       expect(timeout).toMatchObject({ ok: false, error: { code: 'TIMEOUT' } })
-      await writeFile(release, 'slow result ready')
+      await publishDelegationRelease(release, 'slow result ready')
       await vi.waitFor(
         async () => {
           const result = await rpc.call<{ events: AgentEventEnvelope[] }>(RPC_METHOD.AGENT_HISTORY, {
