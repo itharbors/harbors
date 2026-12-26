@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { AgentQuotaSnapshot, DefaultsRow } from '../../events/index.js'
 import type { DiagnosticsSnapshot } from './diagnostics.js'
-import { AgentPluginsParamsSchema, type AgentPluginsResult } from './agent-plugins.js'
+import { ONLINE_PLUGIN_RPC_TIMEOUT_MS, AgentPluginsParamsSchema, type AgentPluginsResult } from './agent-plugins.js'
 import {
   COMPOSITE_RPC_METHODS,
   COMPOSITE_SUB_ACTION_RULES,
@@ -180,6 +180,7 @@ const agentStartup = new Set<RpcMethod>([
 ])
 
 function rpcTimeoutMs(method: RpcMethod): number {
+  if (method === 'agent.plugins') return ONLINE_PLUGIN_RPC_TIMEOUT_MS
   if (method === 'agent.waitTurn' || method === 'worker.wait' || method === 'evolution.run') return 185_000
   if (agentStartup.has(method)) return 90_000
   if (method === 'workspace.create' || method === 'bot.create') return 60_000

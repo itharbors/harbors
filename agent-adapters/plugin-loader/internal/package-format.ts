@@ -1,172 +1,39 @@
-import {
-  createHash,
-  createPrivateKey,
-  createPublicKey,
-  randomUUID,
-  sign,
-  verify,
-  type KeyObject
-} from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
 import { chmod, mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import {
   ADAPTER_API_VERSION,
-  AgentPluginManifestStrictJsonSchema,
   AgentsIndexV1Schema,
-  buildHarborAgentPackageContentCanonical,
-  buildUnsignedAgentPackagePayload,
-  buildUnsignedAgentsIndexPayload,
-  canonicalizeAgentJson,
-  createHarborError,
   DEFAULT_ONLINE_AGENTS_INDEX_URL,
-  DEFAULT_ONLINE_AGENTS_INDEX_URLS,
+  describePluginNetworkError,
+  MAX_AGENTS_INDEX_BYTES,
+  MAX_ONLINE_PLUGIN_REDIRECT_HOPS,
+  validateSafeOnlinePluginUrl,
+  type AgentsIndexPluginEntry,
+  type AgentsIndexV1,
+  AgentPluginManifestStrictJsonSchema,
+  buildHarborAgentPackageContentCanonical,
+  createHarborError,
   err,
-  evaluateOnlineAgentUpdates,
-  FALLBACK_ONLINE_AGENTS_INDEX_URL,
   HARBOR_AGENT_PACKAGE_FORMAT,
   HARBOR_VERSION,
   HarborAgentPackageV1Schema,
   isValidAdapterId,
-  MAX_AGENTS_INDEX_BYTES,
   MAX_HARBOR_AGENT_PACKAGE_BYTES,
   MAX_HARBOR_AGENT_UNPACKED_BYTES,
-  MAX_ONLINE_PLUGIN_REDIRECT_HOPS,
   MIN_SUPPORTED_ADAPTER_API_MAJOR,
   normalizePluginManifestForPackage,
-  OFFICIAL_AGENT_PLUGIN_PUBLIC_KEY_PEM,
   ok,
-  validateSafeOnlinePluginUrl,
-  type AgentPackageSignature,
   type AgentPluginManifestJson,
-  type AgentsIndexPluginEntry,
-  type AgentsIndexV1,
   type HarborAgentPackageV1,
   type Result
 } from '@harbor/contracts'
 import { validateAgentPluginFolder } from './loader.js'
 
-export {
-  DEFAULT_ONLINE_AGENTS_INDEX_URL,
-  DEFAULT_ONLINE_AGENTS_INDEX_URLS,
-  evaluateOnlineAgentUpdates,
-  FALLBACK_ONLINE_AGENTS_INDEX_URL
-}
 
 export function computeBufferSha256(bytes: Buffer | Uint8Array | string): string {
   return createHash('sha256').update(bytes).digest('hex')
-}
-
-export function computeEd25519KeyFingerprint(publicKeyPemOrObj: string | Buffer | KeyObject): string {
-  const pubKey =
-    typeof publicKeyPemOrObj === 'string' || Buffer.isBuffer(publicKeyPemOrObj)
-      ? createPublicKey(publicKeyPemOrObj)
-      : publicKeyPemOrObj
-  if (pubKey.asymmetricKeyType !== 'ed25519') {
-    throw new Error('Agent plugin publisher key must be Ed25519')
-  }
-  const spkiDer = pubKey.export({ type: 'spki', format: 'der' })
-  return createHash('sha256').update(spkiDer).digest('hex')
-}
-
-export function resolveOfficialAgentKeyring(extraPublicKeyPems?: readonly string[]): readonly {
-  readonly keyFingerprint: string
-  readonly publicKey: KeyObject
-  readonly pem: string
-}[] {
-  const rawPems: string[] = [OFFICIAL_AGENT_PLUGIN_PUBLIC_KEY_PEM]
-  if (extraPublicKeyPems) {
-    for (const pem of extraPublicKeyPems) {
-      if (typeof pem === 'string' && pem.trim()) rawPems.push(pem.trim())
-    }
-  }
-  const envInline = process.env.HARBOR_AGENT_PLUGIN_PUBLIC_KEYS?.trim()
-  if (envInline) {
-    const blocks = envInline.match(
-      /-----BEGIN PUBLIC KEY-----[\s\S]*?-----END PUBLIC KEY-----/g
-    )
-    if (blocks) {
-      rawPems.push(...blocks.map((b) => b.trim()))
-    }
-  }
-  const envFile = process.env.HARBOR_AGENT_PLUGIN_PUBLIC_KEY_FILE?.trim()
-  if (envFile) {
-    const content = readFileSync(path.resolve(envFile), 'utf8').trim()
-    if (content) rawPems.push(content)
-  }
-
-  const byFp = new Map<string, { readonly keyFingerprint: string; readonly publicKey: KeyObject; readonly pem: string }>()
-  for (const pem of rawPems) {
-    const publicKey = createPublicKey(pem)
-    const keyFingerprint = computeEd25519KeyFingerprint(publicKey)
-    if (!byFp.has(keyFingerprint)) {
-      byFp.set(keyFingerprint, { keyFingerprint, publicKey, pem })
-    }
-  }
-  return [...byFp.values()]
-}
-
-export function signAgentPayloadEd25519(
-  payloadWithoutSig: Record<string, unknown>,
-  privateKeyPem: string
-): AgentPackageSignature {
-  const privKey = createPrivateKey(privateKeyPem)
-  if (privKey.asymmetricKeyType !== 'ed25519') {
-    throw new Error('Agent plugin signing key must be Ed25519')
-  }
-  const pubKey = createPublicKey(privKey)
-  const keyFingerprint = computeEd25519KeyFingerprint(pubKey)
-  const canonical = canonicalizeAgentJson(payloadWithoutSig)
-  const sig = sign(null, Buffer.from(canonical, 'utf8'), privKey).toString('base64')
-  return {
-    keyFingerprint,
-    alg: 'ed25519',
-    sig
-  }
-}
-
-export function verifyAgentPayloadEd25519(
-  payloadWithoutSig: Record<string, unknown>,
-  signature: AgentPackageSignature,
-  trustedPublicKeyPems?: readonly string[]
-): Result<{ readonly keyFingerprint: string }> {
-  let keyring: ReturnType<typeof resolveOfficialAgentKeyring>
-  try {
-    keyring = resolveOfficialAgentKeyring(trustedPublicKeyPems)
-  } catch (cause) {
-    return err(
-      createHarborError(
-        'INVALID_ARGUMENT',
-        `公钥环加载失败：${cause instanceof Error ? cause.message : String(cause)}`
-      )
-    )
-  }
-  const matched = keyring.find((k) => k.keyFingerprint === signature.keyFingerprint)
-  if (!matched) {
-    return err(
-      createHarborError(
-        'UNAUTHORIZED',
-        `签名公钥指纹不在受信任官方公钥环中（fingerprint=${signature.keyFingerprint}）`
-      )
-    )
-  }
-  const canonical = canonicalizeAgentJson(payloadWithoutSig)
-  let valid = false
-  try {
-    valid = verify(
-      null,
-      Buffer.from(canonical, 'utf8'),
-      matched.publicKey,
-      Buffer.from(signature.sig, 'base64')
-    )
-  } catch {
-    valid = false
-  }
-  if (!valid) {
-    return err(createHarborError('UNAUTHORIZED', 'Ed25519 数字签名校验失败，拒绝加载可能被篡改的产物'))
-  }
-  return ok({ keyFingerprint: matched.keyFingerprint })
 }
 
 export function computeHarborAgentPackageContentSha256(
@@ -180,7 +47,6 @@ export function computeHarborAgentPackageContentSha256(
 export function encodeHarborAgentPackage(input: {
   readonly manifest: AgentPluginManifestJson
   readonly bundle?: string
-  readonly privateKeyPem?: string
 }): Result<{
   readonly bytes: Buffer
   readonly pkg: HarborAgentPackageV1
@@ -221,32 +87,12 @@ export function encodeHarborAgentPackage(input: {
   const normalizedManifest = normalizePluginManifestForPackage(manifest)
   const bundle = driver === 'custom' ? input.bundle : undefined
   const sha256 = computeHarborAgentPackageContentSha256(normalizedManifest, bundle)
-  const unsignedPayload = buildUnsignedAgentPackagePayload({
-    manifest: normalizedManifest,
-    bundle,
-    sha256
-  })
-
-  let signature: AgentPackageSignature | undefined
-  if (input.privateKeyPem) {
-    try {
-      signature = signAgentPayloadEd25519(unsignedPayload, input.privateKeyPem)
-    } catch (cause) {
-      return err(
-        createHarborError(
-          'INVALID_ARGUMENT',
-          `Ed25519 签名失败：${cause instanceof Error ? cause.message : String(cause)}`
-        )
-      )
-    }
-  }
 
   const pkg: HarborAgentPackageV1 = {
     format: HARBOR_AGENT_PACKAGE_FORMAT,
     manifest: normalizedManifest,
     ...(bundle !== undefined ? { bundle } : {}),
-    sha256,
-    ...(signature ? { signature } : {})
+    sha256
   }
 
   const jsonBytes = Buffer.from(JSON.stringify(pkg), 'utf8')
@@ -275,11 +121,7 @@ export function encodeHarborAgentPackage(input: {
 }
 
 export function decodeHarborAgentPackage(
-  compressedBytes: Buffer,
-  options?: {
-    readonly requireSignature?: boolean
-    readonly trustedPublicKeyPems?: readonly string[]
-  }
+  compressedBytes: Buffer
 ): Result<HarborAgentPackageV1> {
   if (!Buffer.isBuffer(compressedBytes) || compressedBytes.byteLength === 0) {
     return err(createHarborError('INVALID_ARGUMENT', '插件包为空'))
@@ -306,7 +148,7 @@ export function decodeHarborAgentPackage(
     return err(
       createHarborError(
         'INVALID_ARGUMENT',
-        `插件包 Gzip 解压失败：${cause instanceof Error ? cause.message : String(cause)}`
+        `插件包 Gzip 解压失败：${describePluginNetworkError(cause)}`
       )
     )
   }
@@ -318,7 +160,7 @@ export function decodeHarborAgentPackage(
     return err(
       createHarborError(
         'INVALID_ARGUMENT',
-        `插件包 JSON 解析失败：${cause instanceof Error ? cause.message : String(cause)}`
+        `插件包 JSON 解析失败：${describePluginNetworkError(cause)}`
       )
     )
   }
@@ -365,22 +207,6 @@ export function decodeHarborAgentPackage(
         `插件包内容 SHA-256 校验失败（可能已损坏或被篡改）：expected=${pkg.sha256}, actual=${expectedSha256}`
       )
     )
-  }
-
-  if (options?.requireSignature) {
-    if (!pkg.signature) {
-      return err(createHarborError('UNAUTHORIZED', `线上插件包 "${pkg.manifest.id}" 缺少官方 Ed25519 签名`))
-    }
-    const sigCheck = verifyAgentPayloadEd25519(
-      buildUnsignedAgentPackagePayload({
-        manifest: pkg.manifest,
-        bundle: pkg.bundle,
-        sha256: pkg.sha256
-      }),
-      pkg.signature,
-      options.trustedPublicKeyPems
-    )
-    if (!sigCheck.ok) return sigCheck
   }
 
   return ok(pkg)
@@ -506,7 +332,7 @@ export async function installHarborAgentPackageToDirectory(
     return err(
       createHarborError(
         'INTERNAL',
-        `写入插件目录失败：${cause instanceof Error ? cause.message : String(cause)}`
+        `写入插件目录失败：${describePluginNetworkError(cause)}`
       )
     )
   }
@@ -524,11 +350,32 @@ export function assertSafeRegistryUrl(
 }
 
 export interface FetchBoundedBytesOptions {
+  readonly onRetry?: () => void
+  readonly onBytes?: (received: number) => void
   readonly allowLoopback?: boolean
   readonly fetchImpl?: typeof fetch
 }
 
 export async function fetchBoundedBytes(
+  rawUrl: string,
+  maxBytes: number,
+  timeoutMs = 15_000,
+  fetchOptions?: FetchBoundedBytesOptions
+): Promise<Result<Buffer>> {
+  const attempt = () => fetchBoundedBytesOnce(rawUrl, maxBytes, timeoutMs, fetchOptions).catch(cause => err(createHarborError('UNAVAILABLE', describePluginNetworkError(cause))))
+  const first = await attempt()
+  if (first.ok || first.error.code !== 'UNAVAILABLE' || first.error.details?.retryable === false) return first
+  fetchOptions?.onRetry?.()
+  await new Promise(resolve => setTimeout(resolve, 400))
+  const second = await attempt()
+  if (second.ok) return second
+  const message = first.error.message === second.error.message
+    ? second.error.message + '（已重试 1 次）'
+    : first.error.message + '；重试失败：' + second.error.message
+  return { ok: false, error: createHarborError(second.error.code, message) }
+}
+
+async function fetchBoundedBytesOnce(
   rawUrl: string,
   maxBytes: number,
   timeoutMs = 15_000,
@@ -548,6 +395,7 @@ export async function fetchBoundedBytes(
       : initialCheck.isLoopback
   const fetchFn = fetchOptions?.fetchImpl ?? fetch
 
+  const signal = AbortSignal.timeout(timeoutMs)
   let currentUrl = initialCheck.url
   let response: Response | undefined
 
@@ -555,13 +403,13 @@ export async function fetchBoundedBytes(
     try {
       response = await fetchFn(currentUrl, {
         redirect: 'manual',
-        signal: AbortSignal.timeout(timeoutMs)
+        signal
       })
     } catch (cause) {
       return err(
         createHarborError(
           'UNAVAILABLE',
-          `请求线上插件源失败（${rawUrl}）：${cause instanceof Error ? cause.message : String(cause)}`
+          `请求线上插件源失败（${rawUrl}）：${describePluginNetworkError(cause)}`
         )
       )
     }
@@ -604,10 +452,12 @@ export async function fetchBoundedBytes(
   }
 
   if (!response.ok) {
+    await response.body?.cancel().catch(() => {})
+    const status = response.status
     return err(
       createHarborError(
         'UNAVAILABLE',
-        `线上插件源返回 HTTP ${response.status}（${rawUrl}）`
+        `线上插件源返回 HTTP ${status}（${rawUrl}）`, { retryable: status === 408 || status === 429 || status >= 500 }
       )
     )
   }
@@ -648,6 +498,7 @@ export async function fetchBoundedBytes(
             )
           )
         }
+        fetchOptions?.onBytes?.(total)
         chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength))
       }
     }
@@ -655,7 +506,7 @@ export async function fetchBoundedBytes(
     return err(
       createHarborError(
         'UNAVAILABLE',
-        `读取线上响应失败：${cause instanceof Error ? cause.message : String(cause)}`
+        `读取线上响应失败：${describePluginNetworkError(cause)}`
       )
     )
   }
@@ -667,20 +518,9 @@ export function resolveOnlineRegistryUrl(overrideUrl?: string): string {
   return trimmed || DEFAULT_ONLINE_AGENTS_INDEX_URL
 }
 
-export function resolveOnlineRegistryCandidateUrls(overrideUrl?: string): {
-  readonly urls: readonly string[]
-  readonly isExplicit: boolean
-} {
-  const trimmed = overrideUrl?.trim() || process.env.HARBOR_AGENT_PLUGIN_REGISTRY_URL?.trim()
-  if (trimmed) {
-    return { urls: [trimmed], isExplicit: true }
-  }
-  return { urls: DEFAULT_ONLINE_AGENTS_INDEX_URLS, isExplicit: false }
-}
-
 export async function fetchVerifiedAgentsIndex(options?: {
+  readonly onRetry?: () => void
   readonly registryUrl?: string
-  readonly trustedPublicKeyPems?: readonly string[]
   readonly timeoutMs?: number
   readonly fetchImpl?: typeof fetch
 }): Promise<
@@ -690,41 +530,15 @@ export async function fetchVerifiedAgentsIndex(options?: {
     readonly allowLoopback: boolean
   }>
 > {
-  const { urls, isExplicit } = resolveOnlineRegistryCandidateUrls(options?.registryUrl)
-  let registryUrl = urls[0]!
-  let allowLoopback = false
-  let fetchedBytes: Buffer | undefined
-
-  for (let idx = 0; idx < urls.length; idx += 1) {
-    const candidateUrl = urls[idx]!
-    const initialCheck = validateSafeOnlinePluginUrl(candidateUrl)
-    if (!initialCheck.ok) {
-      return err(createHarborError('INVALID_ARGUMENT', initialCheck.message))
-    }
-    const fetched = await fetchBoundedBytes(
-      candidateUrl,
-      MAX_AGENTS_INDEX_BYTES,
-      options?.timeoutMs,
-      {
-        allowLoopback: initialCheck.isLoopback,
-        fetchImpl: options?.fetchImpl
-      }
-    )
-    if (fetched.ok) {
-      registryUrl = candidateUrl
-      allowLoopback = initialCheck.isLoopback
-      fetchedBytes = fetched.value
-      break
-    }
-    const hasMoreFallbacks = !isExplicit && idx < urls.length - 1
-    if (!hasMoreFallbacks || fetched.error.code !== 'UNAVAILABLE') {
-      return fetched
-    }
-  }
-
-  if (!fetchedBytes) {
-    return err(createHarborError('UNAVAILABLE', `请求线上插件源失败（${registryUrl}）`))
-  }
+  const registryUrl = resolveOnlineRegistryUrl(options?.registryUrl)
+  const initial = validateSafeOnlinePluginUrl(registryUrl)
+  if (!initial.ok) return err(createHarborError('INVALID_ARGUMENT', initial.message))
+  const allowLoopback = initial.isLoopback
+  const fetched = await fetchBoundedBytes(registryUrl, MAX_AGENTS_INDEX_BYTES, options?.timeoutMs, {
+    allowLoopback, fetchImpl: options?.fetchImpl, onRetry: options?.onRetry
+  })
+  if (!fetched.ok) return fetched
+  const fetchedBytes = fetched.value
 
   let rawJson: unknown
   try {
@@ -733,7 +547,7 @@ export async function fetchVerifiedAgentsIndex(options?: {
     return err(
       createHarborError(
         'INVALID_ARGUMENT',
-        `线上索引 agents-index.json JSON 解析失败：${cause instanceof Error ? cause.message : String(cause)}`
+        `线上索引 agents-index.json JSON 解析失败：${describePluginNetworkError(cause)}`
       )
     )
   }
@@ -750,18 +564,6 @@ export async function fetchVerifiedAgentsIndex(options?: {
   }
 
   const index = parsed.data
-  const unsignedIndex = buildUnsignedAgentsIndexPayload({
-    generatedAt: index.generatedAt,
-    plugins: index.plugins
-  })
-
-  const sigRes = verifyAgentPayloadEd25519(
-    unsignedIndex,
-    index.signature,
-    options?.trustedPublicKeyPems
-  )
-  if (!sigRes.ok) return sigRes
-
   for (const entry of index.plugins) {
     const dlCheck = validateSafeOnlinePluginUrl(entry.downloadUrl, { allowLoopback })
     if (!dlCheck.ok) {
@@ -780,7 +582,9 @@ export async function fetchVerifiedAgentsIndex(options?: {
 export async function downloadVerifiedOnlinePackage(
   entry: AgentsIndexPluginEntry,
   options?: {
-    readonly trustedPublicKeyPems?: readonly string[]
+    readonly onRetry?: () => void
+    readonly onBytes?: (received: number) => void
+    readonly onVerify?: () => void
     readonly timeoutMs?: number
     readonly allowLoopback?: boolean
     readonly fetchImpl?: typeof fetch
@@ -791,12 +595,15 @@ export async function downloadVerifiedOnlinePackage(
     MAX_HARBOR_AGENT_PACKAGE_BYTES,
     options?.timeoutMs,
     {
+      onRetry: options?.onRetry,
+      onBytes: options?.onBytes,
       allowLoopback: options?.allowLoopback,
       fetchImpl: options?.fetchImpl
     }
   )
   if (!downloaded.ok) return downloaded
 
+  options?.onVerify?.()
   if (downloaded.value.byteLength !== entry.size) {
     return err(
       createHarborError(
@@ -816,17 +623,14 @@ export async function downloadVerifiedOnlinePackage(
     )
   }
 
-  const decoded = decodeHarborAgentPackage(downloaded.value, {
-    requireSignature: true,
-    trustedPublicKeyPems: options?.trustedPublicKeyPems
-  })
+  const decoded = decodeHarborAgentPackage(downloaded.value)
   if (!decoded.ok) return decoded
 
   if (decoded.value.manifest.id !== entry.id || decoded.value.manifest.version !== entry.version) {
     return err(
       createHarborError(
         'UNAUTHORIZED',
-        `线上插件包内清单 (${decoded.value.manifest.id}@${decoded.value.manifest.version}) 与签名索引 (${entry.id}@${entry.version}) 不一致`
+        `线上插件包内清单 (${decoded.value.manifest.id}@${decoded.value.manifest.version}) 与索引 (${entry.id}@${entry.version}) 不一致`
       )
     )
   }

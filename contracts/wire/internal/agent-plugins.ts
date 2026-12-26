@@ -14,13 +14,23 @@ export const MIN_SUPPORTED_ADAPTER_API_MAJOR = 1 as const
 export const HARBOR_VERSION = '0.1.0' as const
 
 export const DEFAULT_ONLINE_AGENTS_INDEX_URL =
-  'https://itharbors.github.io/plugins/agents-index.json' as const
-export const FALLBACK_ONLINE_AGENTS_INDEX_URL =
   'https://github.com/itharbors/harbors/releases/download/agent-plugins/agents-index.json' as const
-export const DEFAULT_ONLINE_AGENTS_INDEX_URLS = Object.freeze([
-  DEFAULT_ONLINE_AGENTS_INDEX_URL,
-  FALLBACK_ONLINE_AGENTS_INDEX_URL
-] as const)
+export const ONLINE_PLUGIN_RPC_TIMEOUT_MS = 75_000
+
+export interface PluginTransfer {
+  /** Empty ID denotes an explicit index check. */
+  readonly id: string
+  readonly phase: 'checking' | 'retrying' | 'downloading' | 'verifying' | 'installing' | 'failed' | 'done'
+  readonly received?: number
+  readonly total?: number
+  readonly error?: string
+}
+
+export function describePluginNetworkError(cause: unknown): string {
+  if (!(cause instanceof Error)) return String(cause)
+  const nested = cause.cause
+  return nested instanceof Error ? cause.message + ' (' + nested.message + ')' : cause.message
+}
 
 export const HARBOR_AGENT_PACKAGE_FORMAT = 'harbor-agent-v1' as const
 export const HARBOR_AGENTS_INDEX_FORMAT = 'harbor-agents-index-v1' as const
@@ -35,16 +45,6 @@ export const MAX_HARBOR_AGENT_PACKAGE_BASE64_CHARS =
 export const MAX_HARBOR_AGENT_UNPACKED_BYTES = 16 * 1024 * 1024
 export const MAX_AGENTS_INDEX_BYTES = 1 * 1024 * 1024
 export const MAX_ONLINE_PLUGIN_REDIRECT_HOPS = 5 as const
-
-/**
- * Built-in official Harbors Ed25519 publisher public key (SPKI PEM) and its
- * SHA-256 DER fingerprint for verifying online `agents-index.json` and
- * `.harbor-agent` hot-update packages.
- */
-export const OFFICIAL_AGENT_PLUGIN_PUBLIC_KEY_PEM =
-  '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAwKxq93SRjyFnqLE+fKDYuf+zx+Q5RfXR1+opOF9WfvU=\n-----END PUBLIC KEY-----' as const
-export const OFFICIAL_AGENT_PLUGIN_KEY_FINGERPRINT =
-  '879f304ae65e2b93b03486f0752386f2303bc9826348422acfb13f13e547d270' as const
 
 export function canonicalizeAgentJson(value: unknown): string {
   if (value === null || typeof value !== 'object') {
@@ -548,36 +548,13 @@ export function buildHarborAgentPackageContentCanonical(
   })
 }
 
-export function buildUnsignedAgentPackagePayload(input: {
-  readonly manifest: AgentPluginManifestJson
-  readonly bundle?: string
-  readonly sha256: string
-}): Record<string, unknown> {
-  return {
-    format: HARBOR_AGENT_PACKAGE_FORMAT,
-    manifest: input.manifest,
-    ...(input.bundle !== undefined ? { bundle: input.bundle } : {}),
-    sha256: input.sha256
-  }
-}
-
-export const AgentPackageSignatureSchema = z
-  .object({
-    keyFingerprint: z.string().regex(/^[0-9a-f]{64}$/),
-    alg: z.literal('ed25519'),
-    sig: z.string().min(1).max(512)
-  })
-  .strict()
-
-export type AgentPackageSignature = z.infer<typeof AgentPackageSignatureSchema>
-
 export const HarborAgentPackageV1Schema = z
   .object({
     format: z.literal(HARBOR_AGENT_PACKAGE_FORMAT),
     manifest: AgentPluginManifestJsonSchema,
     bundle: z.string().max(MAX_HARBOR_AGENT_UNPACKED_BYTES).optional(),
     sha256: z.string().regex(/^[0-9a-f]{64}$/),
-    signature: AgentPackageSignatureSchema.optional()
+    signature: z.unknown().optional() // Legacy metadata, ignored
   })
   .strict()
 
@@ -612,22 +589,11 @@ export const AgentsIndexV1Schema = z
     format: z.literal(HARBOR_AGENTS_INDEX_FORMAT),
     generatedAt: z.string().trim().min(1).max(128).optional(),
     plugins: z.array(AgentsIndexPluginEntrySchema).max(256),
-    signature: AgentPackageSignatureSchema
+    signature: z.unknown().optional() // Legacy metadata, ignored
   })
   .strict()
 
 export type AgentsIndexV1 = z.infer<typeof AgentsIndexV1Schema>
-
-export function buildUnsignedAgentsIndexPayload(input: {
-  readonly generatedAt?: string
-  readonly plugins: readonly AgentsIndexPluginEntry[]
-}): Record<string, unknown> {
-  return {
-    format: HARBOR_AGENTS_INDEX_FORMAT,
-    ...(input.generatedAt !== undefined ? { generatedAt: input.generatedAt } : {}),
-    plugins: input.plugins
-  }
-}
 
 function parseDottedIpv4Octets(host: string): readonly [number, number, number, number] | null {
   const parts = host.split('.')
@@ -770,6 +736,7 @@ export const AgentPluginsParamsSchema = z
         'installCli'
       ])
       .optional(),
+    progressOnly: z.literal(true).optional(),
     confirmCli: z.literal(true).optional(),
     expectedPackage: z.object({
       version: z.string().min(1).max(128),
@@ -908,6 +875,8 @@ export function evaluateOnlineAgentUpdates(
 }
 
 export interface AgentPluginsResult {
+  readonly transfers?: readonly PluginTransfer[]
+  readonly installedPluginId?: string
   readonly catalog: readonly AgentCatalogEntry[]
   readonly rejected: readonly AgentPluginDiagnostic[]
   readonly agentsDir: string

@@ -1,19 +1,8 @@
-import {
-  createHash,
-  createPrivateKey,
-  createPublicKey,
-  sign,
-  verify,
-  type KeyObject
-} from 'node:crypto'
-import { readFileSync } from 'node:fs'
-import path from 'node:path'
+import { createHash } from 'node:crypto'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import {
   AgentPluginManifestStrictJsonSchema,
   buildHarborAgentPackageContentCanonical,
-  buildUnsignedAgentPackagePayload,
-  canonicalizeAgentJson,
   createHarborError,
   HARBOR_AGENT_PACKAGE_FORMAT,
   HarborAgentPackageV1Schema,
@@ -21,8 +10,6 @@ import {
   MAX_HARBOR_AGENT_PACKAGE_BYTES,
   MAX_HARBOR_AGENT_UNPACKED_BYTES,
   normalizePluginManifestForPackage,
-  OFFICIAL_AGENT_PLUGIN_PUBLIC_KEY_PEM,
-  type AgentPackageSignature,
   type AgentPluginManifestJson,
   type HarborAgentPackageV1,
   type HarborError
@@ -32,109 +19,6 @@ export function sha256Hex(bytes: Buffer | Uint8Array | string): string {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
-export function computeEd25519Fingerprint(pubKey: KeyObject): string {
-  if (pubKey.asymmetricKeyType !== 'ed25519') {
-    throw new Error('Agent plugin publisher key must be Ed25519')
-  }
-  const spkiDer = pubKey.export({ type: 'spki', format: 'der' })
-  return sha256Hex(spkiDer)
-}
-
-export function resolveTrustedKeyring(extraPublicKeyPems?: readonly string[]): readonly {
-  readonly keyFingerprint: string
-  readonly publicKey: KeyObject
-}[] {
-  const rawPems: string[] = [OFFICIAL_AGENT_PLUGIN_PUBLIC_KEY_PEM]
-  if (extraPublicKeyPems) {
-    for (const pem of extraPublicKeyPems) {
-      if (typeof pem === 'string' && pem.trim()) rawPems.push(pem.trim())
-    }
-  }
-  const envInline = process.env.HARBOR_AGENT_PLUGIN_PUBLIC_KEYS?.trim()
-  if (envInline) {
-    const blocks = envInline.match(
-      /-----BEGIN PUBLIC KEY-----[\s\S]*?-----END PUBLIC KEY-----/g
-    )
-    if (blocks) rawPems.push(...blocks.map((b) => b.trim()))
-  }
-  const envFile = process.env.HARBOR_AGENT_PLUGIN_PUBLIC_KEY_FILE?.trim()
-  if (envFile) {
-    const pem = readFileSync(path.resolve(envFile), 'utf8').trim()
-    if (pem) rawPems.push(pem)
-  }
-  const byFp = new Map<string, { readonly keyFingerprint: string; readonly publicKey: KeyObject }>()
-  for (const pem of rawPems) {
-    const publicKey = createPublicKey(pem)
-    const keyFingerprint = computeEd25519Fingerprint(publicKey)
-    if (!byFp.has(keyFingerprint)) {
-      byFp.set(keyFingerprint, { keyFingerprint, publicKey })
-    }
-  }
-  return [...byFp.values()]
-}
-
-export function signPayloadEd25519(
-  payloadWithoutSig: Record<string, unknown>,
-  privateKeyPem: string
-): AgentPackageSignature {
-  const priv = createPrivateKey(privateKeyPem)
-  if (priv.asymmetricKeyType !== 'ed25519') {
-    throw new Error('Signing private key must be Ed25519')
-  }
-  const pub = createPublicKey(priv)
-  const keyFingerprint = computeEd25519Fingerprint(pub)
-  const canonical = canonicalizeAgentJson(payloadWithoutSig)
-  const sig = sign(null, Buffer.from(canonical, 'utf8'), priv).toString('base64')
-  return { keyFingerprint, alg: 'ed25519', sig }
-}
-
-export function verifyPayloadEd25519(
-  payloadWithoutSig: Record<string, unknown>,
-  signature: AgentPackageSignature,
-  extraPublicKeyPems?: readonly string[]
-): { readonly ok: true } | { readonly ok: false; readonly error: HarborError } {
-  let keyring: ReturnType<typeof resolveTrustedKeyring>
-  try {
-    keyring = resolveTrustedKeyring(extraPublicKeyPems)
-  } catch (cause) {
-    return {
-      ok: false,
-      error: createHarborError(
-        'INVALID_ARGUMENT',
-        `公钥环加载失败：${cause instanceof Error ? cause.message : String(cause)}`
-      )
-    }
-  }
-  const matched = keyring.find((k) => k.keyFingerprint === signature.keyFingerprint)
-  if (!matched) {
-    return {
-      ok: false,
-      error: createHarborError(
-        'UNAUTHORIZED',
-        `签名公钥指纹不在受信任官方公钥环中（fingerprint=${signature.keyFingerprint}）`
-      )
-    }
-  }
-  const canonical = canonicalizeAgentJson(payloadWithoutSig)
-  let valid = false
-  try {
-    valid = verify(
-      null,
-      Buffer.from(canonical, 'utf8'),
-      matched.publicKey,
-      Buffer.from(signature.sig, 'base64')
-    )
-  } catch {
-    valid = false
-  }
-  if (!valid) {
-    return {
-      ok: false,
-      error: createHarborError('UNAUTHORIZED', 'Ed25519 数字签名校验失败，拒绝加载被篡改产物')
-    }
-  }
-  return { ok: true }
-}
 
 export function computePackageContentSha256(
   manifest: AgentPluginManifestJson,
@@ -146,7 +30,6 @@ export function computePackageContentSha256(
 export function encodePackageBytes(input: {
   readonly manifest: AgentPluginManifestJson
   readonly bundle?: string
-  readonly privateKeyPem?: string
 }):
   | {
       readonly ok: true
@@ -194,33 +77,12 @@ export function encodePackageBytes(input: {
   }
 
   const sha256 = computePackageContentSha256(normalizedManifest, bundle)
-  const unsigned = buildUnsignedAgentPackagePayload({
-    manifest: normalizedManifest,
-    bundle,
-    sha256
-  })
-
-  let signature: AgentPackageSignature | undefined
-  if (input.privateKeyPem) {
-    try {
-      signature = signPayloadEd25519(unsigned, input.privateKeyPem)
-    } catch (cause) {
-      return {
-        ok: false,
-        error: createHarborError(
-          'INVALID_ARGUMENT',
-          `Ed25519 签名失败：${cause instanceof Error ? cause.message : String(cause)}`
-        )
-      }
-    }
-  }
 
   const pkg: HarborAgentPackageV1 = {
     format: HARBOR_AGENT_PACKAGE_FORMAT,
     manifest: normalizedManifest,
     ...(bundle !== undefined ? { bundle } : {}),
-    sha256,
-    ...(signature ? { signature } : {})
+    sha256
   }
 
   const jsonBytes = Buffer.from(JSON.stringify(pkg), 'utf8')
@@ -247,8 +109,7 @@ export function encodePackageBytes(input: {
 }
 
 export function decodePackageBytes(
-  compressedBytes: Buffer,
-  requireSignature: boolean
+  compressedBytes: Buffer
 ): { readonly ok: true; readonly pkg: HarborAgentPackageV1 } | { readonly ok: false; readonly error: HarborError } {
   if (compressedBytes.byteLength === 0) {
     return { ok: false, error: createHarborError('INVALID_ARGUMENT', '插件包为空') }
@@ -336,24 +197,6 @@ export function decodePackageBytes(
         `插件包内容 SHA-256 校验失败：expected=${pkg.sha256}, actual=${expectedHash}`
       )
     }
-  }
-
-  if (requireSignature) {
-    if (!pkg.signature) {
-      return {
-        ok: false,
-        error: createHarborError('UNAUTHORIZED', `线上插件包 "${pkg.manifest.id}" 缺少官方 Ed25519 签名`)
-      }
-    }
-    const sigRes = verifyPayloadEd25519(
-      buildUnsignedAgentPackagePayload({
-        manifest: pkg.manifest,
-        bundle: pkg.bundle,
-        sha256: pkg.sha256
-      }),
-      pkg.signature
-    )
-    if (!sigRes.ok) return sigRes
   }
 
   return { ok: true, pkg }

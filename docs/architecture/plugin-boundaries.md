@@ -35,6 +35,6 @@
 - CLI 本机入口与局域网入口共用 `contracts/wire` 的前端目录候选及静态文件类型规则。文件访问、认证和缓存分别留在各自入口。不得把 Node 文件系统依赖引入浏览器契约。
 - 变更资源布局必须同时验证本机启动、局域网加载和独立前端构建。运行路径及覆盖规则见[运行时布局](../architecture/runtime-layout.md)。
 
-## Agent 插件在线签名发布与免重启热更
+## Agent 插件在线发布与免重启热更
 
-内置 5 大引擎与外部 Agent 适配器统一使用 `.harbor-agent` 单文件包格式与官方 Ed25519 签名索引 `agents-index.json` 实现按需免重启热更（严禁默认后台外联自检），详见 [ADR-0023](../adr/ADR-0023-agent-plugin-packaging-and-hot-update.md) 与 [动态 Agent 插件系统规范](../guides/contributing/agent-plugin-system.md)。插件不得接管宿主连接、注册额外 RPC、触碰宿主 SQLite 或绕过官方公钥环签名校验。修改共享 Adapter API 时必须验证已安装旧插件与新宿主的双向版本门禁兼容。
+内置 5 大引擎与外部 Agent 适配器统一使用 `.harbor-agent` 单文件包格式与记录文件 SHA-256 的索引 `agents-index.json` 实现按需免重启热更（严禁默认后台外联自检），详见 [ADR-0023](../adr/ADR-0023-agent-plugin-packaging-and-hot-update.md) 与 [动态 Agent 插件系统规范](../guides/contributing/agent-plugin-system.md)。插件不得接管宿主连接、注册额外 RPC、触碰宿主 SQLite 或绕过官方公钥环签名校验。修改共享 Adapter API 时必须验证已安装旧插件与新宿主的双向版本门禁兼容。

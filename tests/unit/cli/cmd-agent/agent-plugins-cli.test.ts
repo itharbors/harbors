@@ -288,6 +288,18 @@ describe('P-013 harbor agent CLI toolchain & agent.plugins RPC authorization', (
     })
     expect((peerList.result as AgentPluginsResult).canManageLocal).toBe(true)
 
+    for (const action of ['checkUpdates', 'installOnline']) {
+      const online = await dispatcher.handler.onRpcRequest(peerConn, {
+        id: action, method: RPC_METHOD.AGENT_PLUGINS,
+        params: { action, pluginId: 'codex', registryUrl: 'https://example.org' }
+      })
+      expect((online.result as AgentPluginsResult).canManageLocal).toBe(true)
+      const blocked = await dispatcher.handler.onRpcRequest(managedConn, {
+        id: action, method: RPC_METHOD.AGENT_PLUGINS, params: { action, pluginId: 'codex' }
+      })
+      expect(blocked.error).toBeDefined()
+    }
+
     const phoneReload = await dispatcher.handler.onRpcRequest(phoneConn, {
       id: '2',
       method: RPC_METHOD.AGENT_PLUGINS,

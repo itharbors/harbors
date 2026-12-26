@@ -225,18 +225,24 @@ describe('Agents page, quota windows and rail entry', () => {
       source: 'builtin', installed: true, supportsStructured: true, supportsPty: false, resolvedBinaryPath: null
     }] })
     const View = usagePlugin.page.View
-    const settings = vi.fn()
-    await act(async () => root.render(<View active onOpenSettings={settings}
+    await act(async () => root.render(<View active
       hosts={[{ id: 'peer', name: 'Peer', offline: true }]} />))
     expect(document.querySelector('.hb-agent-preview h2')?.textContent).toBe('Local CLI')
     expect(document.querySelector('.hb-agent-preview')?.textContent).toContain('该 Agent 未提供余量信息')
     await act(async () => document.querySelector<HTMLElement>('.hb-agent-preview__defaults v-button')!.click())
-    expect(settings).toHaveBeenCalledWith('adapters', '')
+    expect(document.querySelector('.hb-modal .hb-adapter-card__name')?.textContent).toBe('Local CLI')
+    expect(document.querySelector('.hb-modal .hb-adapters-toolbar')).toBeNull()
+    await act(async () => document.querySelector<HTMLElement>('.hb-modal [aria-label="关闭"]')?.click())
     await act(async () => {
       document.querySelectorAll<HTMLElement>('.hb-navigation-tree [aria-expanded]')[1]!.click()
     })
+    expect(document.querySelector('.hb-agent-preview h2')?.textContent).toBe('Local CLI')
+    const names = document.querySelectorAll<HTMLElement>('.hb-agent-host__name')
+    await act(async () => names[0]!.click())
+    expect(document.querySelector('.hb-agent-preview h2')?.textContent).toBe('本机')
+    await act(async () => names[1]!.click())
     expect(document.querySelector('.hb-agent-preview')?.textContent).toContain('当前主机离线')
-    expect(document.body.textContent).not.toContain('Local CLI')
+    expect(document.querySelector('.hb-agent-preview')?.textContent).not.toContain('Local CLI')
     expect(load).toHaveBeenCalledExactlyOnceWith('')
   })
 
@@ -288,6 +294,7 @@ describe('Agents page, quota windows and rail entry', () => {
     ))
     const button = document.querySelector<HTMLElement>('.hb-rail-footer .hb-quota-trigger')!
     expect(button.getAttribute('aria-label')).toBe('Agents')
+    expect(button.closest('v-popup')?.querySelector('[role=tooltip]')?.textContent).toBe('Agents')
     await act(async () => button.click())
     expect(open).toHaveBeenCalledOnce()
   })

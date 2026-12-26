@@ -1,27 +1,28 @@
 import { readdir, readFile } from 'node:fs/promises'
-import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import path from 'node:path'
 import {
   AgentPluginManifestJsonSchema,
   AgentsIndexV1Schema,
-  buildUnsignedAgentsIndexPayload,
   BUILTIN_AGENT_KINDS,
-  createHarborError,
-  DEFAULT_ONLINE_AGENTS_INDEX_URLS,
   HARBOR_VERSION,
+  parseSemverTriplet,
+  type BuiltinAgentKind,
+  createHarborError,
+  describePluginNetworkError,
+  DEFAULT_ONLINE_AGENTS_INDEX_URL,
   MAX_AGENTS_INDEX_BYTES,
   MAX_HARBOR_AGENT_PACKAGE_BYTES,
   MAX_ONLINE_PLUGIN_REDIRECT_HOPS,
-  parseSemverTriplet,
   validateSafeOnlinePluginUrl,
   type AgentPluginOnlineUpdateEntry,
   type AgentsIndexV1,
-  type BuiltinAgentKind,
   type HarborAgentPackageV1,
   type HarborError
 } from '@harbor/contracts'
-import { decodePackageBytes, sha256Hex, verifyPayloadEd25519 } from './plugin-crypto.js'
+import { decodePackageBytes, sha256Hex } from './plugin-crypto.js'
 import { readLinksFile } from './plugin-validate.js'
+
 
 const BUILTIN_ADAPTER_REL_DIRS: Readonly<Record<BuiltinAgentKind, string>> = {
   antigravity: 'antigravity-adapter',
@@ -32,6 +33,28 @@ const BUILTIN_ADAPTER_REL_DIRS: Readonly<Record<BuiltinAgentKind, string>> = {
 }
 
 export async function fetchBoundedOnlineBytes(
+  rawUrl: string,
+  maxBytes: number,
+  options?: {
+    readonly allowLoopback?: boolean
+    readonly fetchImpl?: typeof fetch
+  }
+): Promise<
+  { readonly ok: true; readonly bytes: Buffer } | { readonly ok: false; readonly error: HarborError }
+> {
+  const attempt = () => fetchBoundedOnlineBytesOnce(rawUrl, maxBytes, options).catch(cause => ({ ok: false as const, error: createHarborError('UNAVAILABLE', describePluginNetworkError(cause)) }))
+  const first = await attempt()
+  if (first.ok || first.error.code !== 'UNAVAILABLE' || first.error.details?.retryable === false) return first
+  await new Promise(resolve => setTimeout(resolve, 400))
+  const second = await attempt()
+  if (second.ok) return second
+  const message = first.error.message === second.error.message
+    ? second.error.message + '（已重试 1 次）'
+    : first.error.message + '；重试失败：' + second.error.message
+  return { ok: false, error: createHarborError(second.error.code, message) }
+}
+
+async function fetchBoundedOnlineBytesOnce(
   rawUrl: string,
   maxBytes: number,
   options?: {
@@ -54,6 +77,7 @@ export async function fetchBoundedOnlineBytes(
       : initialCheck.isLoopback
   const fetchFn = options?.fetchImpl ?? fetch
 
+  const signal = AbortSignal.timeout(15_000)
   let currentUrl = initialCheck.url
   let res: Response | undefined
 
@@ -61,14 +85,14 @@ export async function fetchBoundedOnlineBytes(
     try {
       res = await fetchFn(currentUrl, {
         redirect: 'manual',
-        signal: AbortSignal.timeout(15_000)
+        signal
       })
     } catch (cause) {
       return {
         ok: false,
         error: createHarborError(
           'UNAVAILABLE',
-          `请求线上插件源失败（${rawUrl}）：${cause instanceof Error ? cause.message : String(cause)}`
+          `请求线上插件源失败（${rawUrl}）：${describePluginNetworkError(cause)}`
         )
       }
     }
@@ -118,9 +142,11 @@ export async function fetchBoundedOnlineBytes(
     }
   }
   if (!res.ok) {
+    await res.body?.cancel().catch(() => {})
+    const status = res.status
     return {
       ok: false,
-      error: createHarborError('UNAVAILABLE', `线上插件源返回 HTTP ${res.status}（${rawUrl}）`)
+      error: createHarborError('UNAVAILABLE', `线上插件源返回 HTTP ${status}（${rawUrl}）`, { retryable: status === 408 || status === 429 || status >= 500 })
     }
   }
   const cl = res.headers.get('content-length')
@@ -171,45 +197,13 @@ export async function fetchAndVerifyOnlineIndexLocal(
     }
   | { readonly ok: false; readonly error: HarborError }
 > {
-  const explicitUrl =
-    overrideUrl?.trim() || process.env.HARBOR_AGENT_PLUGIN_REGISTRY_URL?.trim() || ''
-  const candidateUrls: readonly string[] = explicitUrl
-    ? [explicitUrl]
-    : DEFAULT_ONLINE_AGENTS_INDEX_URLS
-  const isExplicit = Boolean(explicitUrl)
-
-  let registryUrl = candidateUrls[0]!
-  let allowLoopback = false
-  let fetchedBytes: Buffer | undefined
-
-  for (let idx = 0; idx < candidateUrls.length; idx += 1) {
-    const candidateUrl = candidateUrls[idx]!
-    const initialCheck = validateSafeOnlinePluginUrl(candidateUrl)
-    if (!initialCheck.ok) {
-      return { ok: false, error: createHarborError('INVALID_ARGUMENT', initialCheck.message) }
-    }
-    const fetched = await fetchBoundedOnlineBytes(candidateUrl, MAX_AGENTS_INDEX_BYTES, {
-      allowLoopback: initialCheck.isLoopback,
-      fetchImpl
-    })
-    if (fetched.ok) {
-      registryUrl = candidateUrl
-      allowLoopback = initialCheck.isLoopback
-      fetchedBytes = fetched.bytes
-      break
-    }
-    const hasMoreFallbacks = !isExplicit && idx < candidateUrls.length - 1
-    if (!hasMoreFallbacks || fetched.error.code !== 'UNAVAILABLE') {
-      return fetched
-    }
-  }
-
-  if (!fetchedBytes) {
-    return {
-      ok: false,
-      error: createHarborError('UNAVAILABLE', `请求线上插件源失败（${registryUrl}）`)
-    }
-  }
+  const registryUrl = overrideUrl?.trim() || process.env.HARBOR_AGENT_PLUGIN_REGISTRY_URL?.trim() || DEFAULT_ONLINE_AGENTS_INDEX_URL
+  const initial = validateSafeOnlinePluginUrl(registryUrl)
+  if (!initial.ok) return { ok: false, error: createHarborError('INVALID_ARGUMENT', initial.message) }
+  const allowLoopback = initial.isLoopback
+  const fetched = await fetchBoundedOnlineBytes(registryUrl, MAX_AGENTS_INDEX_BYTES, { allowLoopback, fetchImpl })
+  if (!fetched.ok) return fetched
+  const fetchedBytes = fetched.bytes
 
   let rawJson: unknown
   try {
@@ -219,7 +213,7 @@ export async function fetchAndVerifyOnlineIndexLocal(
       ok: false,
       error: createHarborError(
         'INVALID_ARGUMENT',
-        `线上索引 JSON 解析失败：${cause instanceof Error ? cause.message : String(cause)}`
+        `线上索引 JSON 解析失败：${describePluginNetworkError(cause)}`
       )
     }
   }
@@ -236,14 +230,6 @@ export async function fetchAndVerifyOnlineIndexLocal(
     }
   }
   const index = parsed.data
-  const sigRes = verifyPayloadEd25519(
-    buildUnsignedAgentsIndexPayload({
-      generatedAt: index.generatedAt,
-      plugins: index.plugins
-    }),
-    index.signature
-  )
-  if (!sigRes.ok) return sigRes
 
   for (const entry of index.plugins) {
     const dlCheck = validateSafeOnlinePluginUrl(entry.downloadUrl, { allowLoopback })
@@ -294,7 +280,7 @@ export async function downloadAndVerifyOnlinePackageLocal(
       )
     }
   }
-  const decoded = decodePackageBytes(dl.bytes, true)
+  const decoded = decodePackageBytes(dl.bytes)
   if (!decoded.ok) return decoded
   if (
     decoded.pkg.manifest.id !== item.id ||
@@ -302,7 +288,7 @@ export async function downloadAndVerifyOnlinePackageLocal(
   ) {
     return {
       ok: false,
-      error: createHarborError('UNAUTHORIZED', '插件包内清单版本与签名索引不一致')
+      error: createHarborError('UNAUTHORIZED', '插件包内清单版本与索引不一致')
     }
   }
   return decoded

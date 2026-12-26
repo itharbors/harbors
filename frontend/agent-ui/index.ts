@@ -1,3 +1,4 @@
+export { AgentInstall, AgentInstallerContext, type AgentInstallerProps } from './internal/AgentInstall.js'
 import './internal/agent-picker.css'
 export { AgentPicker } from './internal/AgentPicker.js'
 export {

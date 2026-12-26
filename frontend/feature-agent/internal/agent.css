@@ -432,3 +432,80 @@
   font-size: 11px;
   color: var(--text-muted);
 }
+
+.hb-adapters-toolbar[hidden] { display: none; }
+.hb-agent-shop { min-width: 0; }
+.hb-agent-shop__search,
+.hb-agent-shop__footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.hb-agent-shop__search {
+  padding: 9px 12px;
+  margin-bottom: 10px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+}
+.hb-agent-shop__search:focus-within { border-color: var(--accent-fg); }
+.hb-agent-shop__search input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  color: var(--text-primary);
+  border: 0;
+  outline: 0;
+  background: transparent;
+}
+.hb-agent-shop__row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 2px;
+  overflow-wrap: anywhere;
+}
+.hb-agent-shop__row + .hb-agent-shop__row { border-top: 1px solid var(--border-subtle); }
+.hb-agent-shop__row p,
+.hb-agent-shop__row small,
+.hb-agent-shop__dev,
+.hb-agent-shop > p {
+  display: block;
+  font-size: var(--font-size-meta);
+  line-height: 1.55;
+  color: var(--text-secondary);
+  margin: 3px 0 0;
+  overflow-wrap: anywhere;
+}
+.hb-agent-shop__dev summary { cursor: pointer; }
+.hb-agent-shop__footer a { color: var(--accent-fg); }
+.hb-agent-shop__footer {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  margin-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 10px;
+}
+.hb-agent-shop + .hb-adapters-toolbar { margin-top: 12px; }
+.hb-agent-shop__dev { width: 100%; order: 1; }
+
+.hb-agent-shop__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+}
+.hb-agent-shop__status progress {
+  max-width: 100%;
+  width: 9rem;
+  height: 6px;
+  accent-color: var(--accent-fg);
+}
+.hb-agent-shop__spin { animation: hb-agent-shop-spin 1s linear infinite; }
+@keyframes hb-agent-shop-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .hb-agent-shop__spin { animation: none; }
+}

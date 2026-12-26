@@ -1,5 +1,4 @@
 import { BotSubpage } from './BotSubpage.js'
-import { AgentInstall } from './AgentInstall.js'
 import { useModelCatalog } from '../../state-settings/index.js'
 import {
   enginePermissionChoices,
@@ -15,7 +14,7 @@ import {
   type PermissionTier,
   type SessionRecord
 } from '@harbor/contracts'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useContext, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   resizeTextarea, Banner,
   Field,
@@ -26,7 +25,7 @@ import {
   type ScopeIconKey
 } from '../../design-system/index.js'
 import { useBotsStore } from '../../state-bots/index.js'
-import { AgentPicker, pickDefaultCatalogEntry } from '../../agent-ui/index.js'
+import { AgentInstallerContext, AgentPicker, pickDefaultCatalogEntry } from '../../agent-ui/index.js'
 
 export interface CreateBotModalProps {
   unavailable?: boolean
@@ -55,7 +54,10 @@ export function CreateBotModal({
   onClose,
   onCreated
 }: CreateBotModalProps) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
+  const zh = locale === 'zh'
+  const Installer = useContext(AgentInstallerContext)
+  const [managing, setManaging] = useState(false)
   const [customizing, setCustomizing] = useState(false)
   const [model, setModel] = useState('')
   const [speed, setSpeed] = useState('')
@@ -73,6 +75,7 @@ export function CreateBotModal({
 
   useEffect(() => {
     if (open) {
+      setManaging(false)
       setCustomizing(false)
       setModel('')
       setEffort('')
@@ -83,7 +86,8 @@ export function CreateBotModal({
     }
   }, [open, host])
 
-  const selectedBotAgentEntry = pickDefaultCatalogEntry(structuredCatalog, pickedBotAgent ?? preferred)
+  const selectedBotAgentEntry = pickDefaultCatalogEntry(structuredCatalog,
+    pickedBotAgent ?? structuredCatalog.find(entry => entry.kind === preferred && entry.installed)?.kind)
   const botAgentKindInput = selectedBotAgentEntry?.kind ?? preferred ?? 'codex'
   const baseModelOption = models?.find((m) => m.kind === botAgentKindInput)
   const { option: loadedOptions, loading, failed, reload } = useModelCatalog(
@@ -135,7 +139,12 @@ export function CreateBotModal({
     : (safetyChoices.find((c) => c.value === (pluginDefaults.safetyMode ?? 'default'))?.label ??
         pluginDefaults.safetyMode ??
         t('prefs.factory'))
-  const inheritSummaryText = `${pluginDefaults.model ?? t('prefs.cliDefault')} · ${pluginDefaults.effort ?? t('prefs.cliDefault')}${pluginDefaults.speed ? ' · ' + pluginDefaults.speed : ''} · ${pluginSafetyLabel}`
+  const inherited = [
+    [t('prefs.model'), pluginDefaults.model ?? t('prefs.cliDefault')],
+    [t('prefs.effort'), pluginDefaults.effort ?? t('prefs.cliDefault')],
+    ...(pluginDefaults.speed ? [[zh ? '速度' : 'Speed', pluginDefaults.speed]] : []),
+    [zh ? '执行权限' : 'Permissions', pluginSafetyLabel]
+  ] as const
 
   const effectiveModel = model.trim() || pluginDefaults.model
   const speeds = availableSpeeds(options, effectiveModel)
@@ -160,7 +169,7 @@ export function CreateBotModal({
   createdRef.current = onCreated
   const seqRef = useRef(0)
   useEffect(() => () => { seqRef.current++ }, [host, open])
-  const canCreateBot = !unavailable &&
+  const canCreateBot = !unavailable && !!selectedBotAgentEntry?.installed &&
     botNameInput.trim().length > 0 && !creatingBot
 
   const handleSubmit = async (event: FormEvent) => {
@@ -206,11 +215,11 @@ export function CreateBotModal({
   return (
     <BotSubpage back={t('hub.backToStart')} title={t('botModal.title')} close={onClose}
       busy={creatingBot} dirty={Boolean(botNameInput || botPurposeInput || botIcon || pickedBotAgent || customizing)}>
-      <form onSubmit={handleSubmit}>
+      <form className="hb-create-bot" onSubmit={handleSubmit}>
       {unavailable && <Banner variant="info">{t('botModal.hostUnavailable')}</Banner>}
       <fieldset className="hb-bot-home__editor hb-pref-form" disabled={creatingBot}>
       {hostField}
-      <p className="hb-modal-mode-hint">{t('botModal.hint')}</p>
+
 
       <Field label={t('botModal.nameLabel')} htmlFor="hb-bot-name" required>
         <div className="hb-scope-name-field">
@@ -267,15 +276,15 @@ export function CreateBotModal({
         />
       </Field>
 
-      <AgentInstall key={JSON.stringify([host, selectedBotAgentEntry?.kind])}
-        host={host ?? ''} hostName={hostName} entry={selectedBotAgentEntry} />
-      <div className="hb-bot-inherit-box">
-        <span className="hb-bot-inherit-box__summary">
-          {t('botModal.inheritSummary', {
-            plugin: pluginDisplayName,
-            summary: inheritSummaryText
-          })}
+      {!selectedBotAgentEntry?.installed && <div className="hb-bot-agent-link">
+        <span role="status">
+          {zh ? '请选择已就绪的 Agent，或先完成安装与配置。' : 'Choose a ready agent or finish setup first.'}
         </span>
+      </div>}
+      {selectedBotAgentEntry?.installed && <div className="hb-bot-inherit-box">
+        <strong className="hb-bot-inherit-box__summary">
+          {customizing ? (zh ? '自定义运行配置' : 'Custom settings') : t('botModal.inheritSummary', { plugin: pluginDisplayName })}
+        </strong>
         {!customizing ? (
           <v-button className="hb-btn hb-btn--ghost hb-btn--sm" size="sm" onClick={() => setCustomizing(true)}>
             {t('botModal.customizeDefaults')}
@@ -294,9 +303,11 @@ export function CreateBotModal({
             {t('botModal.followPluginDefaults')}
           </v-button>
         )}
-      </div>
+        {!customizing && <dl>{inherited.map(([label, value]) =>
+          <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
+      </div>}
 
-      {customizing ? (
+      {customizing && selectedBotAgentEntry?.installed ? (
         <div className="hb-bot-inherit-overrides">
           {loading && <span role="status">{t('chat.loadingModels')}</span>}
           {failed && (
@@ -420,12 +431,29 @@ export function CreateBotModal({
 
       {botError ? <Banner variant="danger">{botError}</Banner> : null}
       <div className="hb-pref-actions">
+        <v-button type="button" className="hb-btn hb-btn--ghost hb-btn--sm" size="sm"
+          disabled={unavailable || !Installer} onClick={() => setManaging(true)}>
+          {zh ? '安装 Agent' : 'Install agent'}
+        </v-button>
         <v-button className="hb-btn hb-btn--primary hb-btn--md" type="submit" disabled={!canCreateBot}>
           {creatingBot ? t('botModal.creating') : t('botModal.title')}
         </v-button>
       </div>
       </fieldset>
       </form>
+      {managing && !unavailable && Installer && <Installer key={host || ''} host={host || ''} hostName={hostName}
+        missingCli={selectedBotAgentEntry && !selectedBotAgentEntry.installed ? selectedBotAgentEntry : undefined}
+        onClose={() => setManaging(false)}
+        onInstalled={entry => {
+          if (entry.supportsStructured && entry.kind !== selectedBotAgentEntry?.kind) {
+            setPickedBotAgent(entry.kind)
+            setModel('')
+            setEffort('')
+            setSpeed('')
+            setSafetySelection('@inherit')
+          }
+          setManaging(false)
+        }} />}
     </BotSubpage>
   )
 }

@@ -1,6 +1,5 @@
 import { resourceHost } from '@harbor/contracts'
 import { useEffect } from 'react'
-import { BoxIcon } from '../../design-system/index.js'
 import type {
   SettingSection,
   ShellOverlay,
@@ -8,12 +7,10 @@ import type {
 } from '../../plugin-api/index.js'
 import { useAgentsStore } from '../../state-agents/index.js'
 import { useDefaults } from '../../state-settings/index.js'
-import { AgentAdaptersPage } from './AgentAdaptersPage.js'
 import { AgentLauncher } from './AgentLauncher.js'
 import { AgentsEntry, AgentsPage } from './AgentsPage.js'
 import './agent.css'
 
-const agentGroup = { label: 'prefs.agentGroup', order: 15 } as const
 
 function AgentExternalImportOverlay({ ctx }: { readonly ctx: ShellOverlayContext }) {
   const workspaceId = useAgentsStore((s) => s.importModalWorkspaceId)
@@ -70,19 +67,7 @@ export const agentPlugin = {
   label: 'prefs.agentGroup' as const,
   required: true,
   panels: [],
-  settings: [
-    {
-      id: 'adapters',
-      aliases: ['global'],
-      group: 'runtime',
-      target: 'host',
-      label: 'prefs.adapters',
-      navigation: { group: agentGroup, order: 10, icon: BoxIcon },
-      keywords:
-        'adapter agent plugin custom cursor opencode aider model reasoning effort permission safety default Agent 适配器 插件 自定义 版本 兼容 模型 推理 思考 权限 默认',
-      Page: AgentAdaptersPage
-    }
-  ] satisfies SettingSection[],
+  settings: [] satisfies SettingSection[],
   overlays: [
     {
       id: 'agent.external-import',

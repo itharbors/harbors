@@ -95,7 +95,9 @@ function BotOverlaysSlot({ ctx }: { readonly ctx: ShellOverlayContext }) {
   const structuredCatalog = launchCatalog.filter((entry) => entry.supportsStructured)
   const launchModels = activeDefaults?.data?.modelOptions
 
-  const hostField = (
+  const hostField = !creationHost && !ctx.writableHosts.length ? (
+    <div className="hb-bot-fixed-host"><span>{t('botModal.hostLabel')}</span><strong>{ctx.localName}</strong></div>
+  ) : (
     <div className="hb-nodes-row">
       {t('botModal.hostLabel')}
       <v-select className="hb-select hb-select--default"

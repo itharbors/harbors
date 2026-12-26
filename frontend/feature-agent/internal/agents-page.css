@@ -6,7 +6,7 @@
   overscroll-behavior-y: contain;
 }
 .hb-agent-preview__body {
-  max-width: 760px;
+  max-width: 880px;
   margin: 0 auto;
   padding: clamp(18px, 4vw, 40px);
   overflow-wrap: anywhere;
@@ -38,3 +38,29 @@
   border-radius: 0;
 }
 .hb-agent-preview__body .hb-quota__name { font-size: 15px; }
+
+.hb-navigation-tree .hb-agent-host { gap: var(--tree-pad); }
+.hb-agent-host > v-button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  height: 100%;
+  color: inherit;
+  cursor: pointer;
+}
+.hb-agent-host > [aria-expanded] { flex: none; width: var(--tree-slot); }
+.hb-agent-host__name { flex: 1; min-width: 0; gap: var(--tree-pad); text-align: left; }
+.hb-agent-host__name > svg { flex: none; }
+.hb-agent-host__name > span { display: grid; gap: 6px; min-width: 0; }
+.hb-agent-host__name strong { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hb-navigation-tree .hb-agent-host small { margin: 0; display: flex; align-items: center; gap: 5px; }
+.hb-agent-host small i { width: 6px; height: 6px; border-radius: 50%; background: var(--success-fg); }
+.hb-agent-host small i[data-offline=true] { background: var(--text-muted); }
+.hb-navigation-tree .hb-agent-host:has([aria-current]) { background: var(--bg-active); color: var(--text-primary); }
+.hb-agent-host__note { padding-inline: var(--tree-level-1); color: var(--text-muted); font-size: var(--font-size-meta); }
+
+.hb-agent-preview .hb-agent-install { margin-top: 14px; }
+.hb-agent-preview header > .hb-agent-install { margin: 0 0 0 auto; }

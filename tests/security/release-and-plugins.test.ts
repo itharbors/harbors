@@ -55,7 +55,7 @@ async function createSampleReleaseTree(root: string) {
   await writeFile(path.join(root, 'hub/dist/index.js'), 'export const hub = 1;\n', 'utf8')
 }
 
-describe('M6 & ADR-0023: Release signing, SRI, .harbor-agent online signature gate & filesystem tree defenses', () => {
+describe('M6 & ADR-0023: Release signing, SRI, .harbor-agent online integrity gate & filesystem tree defenses', () => {
   it('generates and verifies Ed25519 release manifests and fails closed on tampering, wrong key, downgrade, or extra files', async () => {
     const root = await makeTempDir('hb-m6-rel-')
     await createSampleReleaseTree(root)
@@ -185,16 +185,11 @@ describe('M6 & ADR-0023: Release signing, SRI, .harbor-agent online signature ga
     expect(checked).toBeGreaterThanOrEqual(2)
   })
 
-  it('SEC-11: verifies Ed25519 signed agents-index.json & .harbor-agent packages over loopback and fails closed on tampering, wrong key, or non-HTTPS URLs', async () => {
+  it('SEC-11: verifies unsigned agents-index.json & .harbor-agent packages over loopback and fails closed on tampering, invalid metadata, or non-HTTPS URLs', async () => {
     const workRoot = await makeTempDir('hb-sec11-online-')
     const outDir = path.join(workRoot, 'dist-plugins')
     const agentsDir = path.join(workRoot, 'agents')
 
-    const trustedKey = generateKeyPairSync('ed25519')
-    const rogueKey = generateKeyPairSync('ed25519')
-    const trustedPriv = trustedKey.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
-    const trustedPub = trustedKey.publicKey.export({ type: 'spki', format: 'pem' }).toString()
-    const roguePub = rogueKey.publicKey.export({ type: 'spki', format: 'pem' }).toString()
 
     let tamperMode: 'none' | 'index-json' | 'pkg-bytes' | 'pkg-inner-manifest' = 'none'
     let baseUrl = ''
@@ -211,7 +206,7 @@ describe('M6 & ADR-0023: Release signing, SRI, .harbor-agent online signature ga
         const parsed = JSON.parse(await readFile(fullPath, 'utf8')) as {
           plugins: Array<{ version: string }>
         }
-        parsed.plugins[0]!.version = '99.99.99'
+        parsed.plugins[0]!.version = 'invalid-version'
         res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(parsed))
         return
       }
@@ -261,7 +256,6 @@ describe('M6 & ADR-0023: Release signing, SRI, .harbor-agent online signature ga
         plugin: 'codex,generic',
         version: '0.2.0',
         baseUrl,
-        privateKeyPem: trustedPriv
       })
       expect(packed.packages).toHaveLength(2)
 
@@ -271,7 +265,6 @@ describe('M6 & ADR-0023: Release signing, SRI, .harbor-agent online signature ga
         registry,
         agentsDir,
         onlineRegistryUrl: `${baseUrl}/agents-index.json`,
-        onlineTrustedPublicKeys: [trustedPub],
         importModule: nativeEsmImport
       })
       const httpPublicDenied = await mgr.checkUpdates(
@@ -289,25 +282,12 @@ describe('M6 & ADR-0023: Release signing, SRI, .harbor-agent online signature ga
           .toMatchObject({ ok: false, error: { code: 'CONFLICT' } })
       }
 
-      // 2. Untrusted publisher key fingerprint rejected
-      const mgrWrongKey = createAgentPluginManager({
-        registry: createAgentRegistry(),
-        agentsDir: path.join(workRoot, 'agents-wrong'),
-        onlineRegistryUrl: `${baseUrl}/agents-index.json`,
-        onlineTrustedPublicKeys: [roguePub]
-      })
-      const wrongKeyRes = await mgrWrongKey.checkUpdates(true)
-      expect(wrongKeyRes.ok).toBe(false)
-      if (!wrongKeyRes.ok) {
-        expect(wrongKeyRes.error.code).toBe('UNAUTHORIZED')
-      }
-
-      // 3. Tampered agents-index.json signature rejected
+      // 3. Invalid index version rejected
       tamperMode = 'index-json'
       const tamperedIdxRes = await mgr.checkUpdates(true)
       expect(tamperedIdxRes.ok).toBe(false)
       if (!tamperedIdxRes.ok) {
-        expect(tamperedIdxRes.error.code).toBe('UNAUTHORIZED')
+        expect(tamperedIdxRes.error.code).toBe('INVALID_ARGUMENT')
       }
 
       // 4. Tampered .harbor-agent bytes (SHA-256 / size mismatch) rejected
@@ -318,12 +298,12 @@ describe('M6 & ADR-0023: Release signing, SRI, .harbor-agent online signature ga
         expect(tamperedPkgRes.error.code).toBe('UNAUTHORIZED')
       }
 
-      // 5. Forged inner manifest / missing signature rejected
+      // 5. Forged inner manifest rejected
       tamperMode = 'pkg-inner-manifest'
       const forgedRes = await mgr.installOnline('generic', true)
       expect(forgedRes.ok).toBe(false)
 
-      // 6. Valid signed online check & zero-restart hot update succeeds!
+      // 6. Valid unsigned online check & zero-restart hot update succeeds!
       tamperMode = 'none'
       const checkOk = await mgr.checkUpdates(true)
       expect(checkOk.ok).toBe(true)
@@ -349,9 +329,6 @@ describe('M6 & ADR-0023: Release signing, SRI, .harbor-agent online signature ga
   it('SEC-11: blocks HTTPS -> loopback/link-local 302 redirects and loopback downloadUrls in HTTPS indices before any request touches loopback', async () => {
     const workRoot = await makeTempDir('hb-sec11-ssrf-')
     const agentsDir = path.join(workRoot, 'agents')
-    const kp = generateKeyPairSync('ed25519')
-    const trustedPriv = kp.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
-    const trustedPub = kp.publicKey.export({ type: 'spki', format: 'pem' }).toString()
 
     let loopbackHits = 0
     const loopbackProbe = createServer((_req, res) => {
@@ -364,7 +341,7 @@ describe('M6 & ADR-0023: Release signing, SRI, .harbor-agent online signature ga
     try {
       const probePort = (loopbackProbe.address() as { port: number }).port
 
-      // Build a real signed index whose downloadUrl maliciously points at http://127.0.0.1:<probePort>
+      // Build a real index whose downloadUrl maliciously points at http://127.0.0.1:<probePort>
       const poisonDir = path.join(workRoot, 'poison-dist')
       await packOnlineAgents({
         rootDir: process.cwd(),
@@ -372,9 +349,8 @@ describe('M6 & ADR-0023: Release signing, SRI, .harbor-agent online signature ga
         plugin: 'generic',
         version: '0.3.0',
         baseUrl: `http://127.0.0.1:${probePort}`,
-        privateKeyPem: trustedPriv
       })
-      const signedLoopbackIndexBytes = await readFile(path.join(poisonDir, 'agents-index.json'))
+      const loopbackIndexBytes = await readFile(path.join(poisonDir, 'agents-index.json'))
 
       let redirectTarget = `http://127.0.0.1:${probePort}/secret`
       let mode: 'redirect' | 'redirect-loop' | 'poison-download-url' = 'redirect'
@@ -399,7 +375,7 @@ describe('M6 & ADR-0023: Release signing, SRI, .harbor-agent online signature ga
             headers: { Location: `https://plugins.example.com/agents-index.json?hop=${hopNum}` }
           })
         }
-        return new Response(signedLoopbackIndexBytes, {
+        return new Response(loopbackIndexBytes, {
           status: 200,
           headers: { 'Content-Type': 'application/json' }
         })
@@ -409,7 +385,6 @@ describe('M6 & ADR-0023: Release signing, SRI, .harbor-agent online signature ga
         registry: createAgentRegistry(),
         agentsDir,
         onlineRegistryUrl: 'https://plugins.example.com/agents-index.json',
-        onlineTrustedPublicKeys: [trustedPub],
         fetchImpl: stubFetch,
         importModule: nativeEsmImport
       })
@@ -462,27 +437,22 @@ describe('M6 & ADR-0023: Release signing, SRI, .harbor-agent online signature ga
         expect(loopRes.error.message).toContain('5')
       }
 
-      // 5. Signed HTTPS index containing loopback downloadUrl is rejected before downloading
+      // 5. HTTPS index containing loopback downloadUrl is rejected before downloading
       mode = 'poison-download-url'
       const poisonIndexRes = await mgr.checkUpdates(true)
       expect(poisonIndexRes.ok).toBe(false)
       const poisonInstallRes = await mgr.installOnline('generic', true)
       expect(poisonInstallRes.ok).toBe(false)
 
-      process.env.HARBOR_AGENT_PLUGIN_PUBLIC_KEYS = trustedPub
-      try {
-        const cliPoisonRes = await runAgentCommand({
-          subcommand: 'update',
-          positionals: ['generic'],
-          flags: { registry: 'https://plugins.example.com/agents-index.json' },
-          json: true,
-          harborHome: path.join(workRoot, 'cli-home'),
-          fetchImpl: stubFetch
-        } as Parameters<typeof runAgentCommand>[0])
-        expect(cliPoisonRes.exitCode).toBe(1)
-      } finally {
-        delete process.env.HARBOR_AGENT_PLUGIN_PUBLIC_KEYS
-      }
+      const cliPoisonRes = await runAgentCommand({
+        subcommand: 'update',
+        positionals: ['generic'],
+        flags: { registry: 'https://plugins.example.com/agents-index.json' },
+        json: true,
+        harborHome: path.join(workRoot, 'cli-home'),
+        fetchImpl: stubFetch
+      } as Parameters<typeof runAgentCommand>[0])
+      expect(cliPoisonRes.exitCode).toBe(1)
 
       expect(loopbackHits).toBe(0)
     } finally {

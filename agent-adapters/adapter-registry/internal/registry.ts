@@ -23,6 +23,7 @@ import {
   type AgentKind,
   type AgentModelOptions,
   type AgentPluginDiagnostic,
+  type PluginTransfer,
   type AgentPluginsParams,
   type AgentPluginsResult,
   type AgentsIndexV1,
@@ -364,7 +365,6 @@ export interface AgentPluginManagerOptions {
   readonly minSupportedMajor?: number
   readonly harborVersion?: string
   readonly onlineRegistryUrl?: string
-  readonly onlineTrustedPublicKeys?: readonly string[]
   readonly fetchImpl?: typeof fetch
   readonly importModule?: (moduleUrl: string) => Promise<Record<string, unknown>>
   readonly onLog?: (level: 'info' | 'warn' | 'error', pluginId: string, message: string) => void
@@ -379,7 +379,7 @@ export interface IAgentPluginManager {
   reload(): Promise<AgentPluginLoadResult>
   getRejected(): readonly AgentPluginDiagnostic[]
   getLinkedDirs(): Promise<readonly string[]>
-  snapshot(canManageLocal: boolean): Promise<AgentPluginsResult>
+  snapshot(canManageLocal: boolean, progressOnly?: boolean): Promise<AgentPluginsResult>
   reloadSnapshot(canManageLocal: boolean): Promise<AgentPluginsResult>
   installLink(targetPath: string, canManageLocal: boolean): Promise<Result<AgentPluginsResult>>
   installPackage(packageBase64: string, canManageLocal: boolean): Promise<Result<AgentPluginsResult>>
@@ -579,6 +579,41 @@ export function createAgentPluginManager(options: AgentPluginManagerOptions): IA
     await runExclusive(() => performScan(false))
   })
 
+  // Network I/O runs concurrently. Only the final activation takes the registry lock.
+  const transfers = new Map<string, PluginTransfer>()
+  function transferSnapshot() {
+    return Array.from(transfers.values())
+  }
+
+  async function trackTransfer(
+    id: string,
+    run: (report: (phase: PluginTransfer['phase'], received?: number, total?: number) => void) =>
+      Promise<Result<AgentPluginsResult>>
+  ): Promise<Result<AgentPluginsResult>> {
+    const current = transfers.get(id)
+    if (current && current.phase !== 'failed' && current.phase !== 'done') {
+      return err(createHarborError('CONFLICT', '该插件任务正在进行中'))
+    }
+    const report = (phase: PluginTransfer['phase'], received?: number, total?: number) => {
+      transfers.set(id, { id, phase, received, total })
+    }
+    report('checking')
+    let result: Result<AgentPluginsResult>
+    try {
+      result = await run(report)
+    } catch (cause) {
+      result = err(createHarborError('INTERNAL', cause instanceof Error ? cause.message : String(cause)))
+    }
+    const final: PluginTransfer = result.ok ? { id, phase: 'done' } :
+      { id, phase: 'failed', error: result.error.message }
+    transfers.set(id, final)
+    setTimeout(() => {
+      if (transfers.get(id) === final) transfers.delete(id)
+    }, 60_000).unref()
+    return result.ok ? ok({ ...result.value, transfers: transferSnapshot() }) : result
+  }
+
+  let lastManagedSnapshot: AgentPluginsResult | undefined
   async function buildSnapshot(canManageLocal: boolean): Promise<AgentPluginsResult> {
     const catalog = await registry.catalog()
     const linkedDirs = await readAgentLinksFile(linksFilePath)
@@ -590,7 +625,7 @@ export function createAgentPluginManager(options: AgentPluginManagerOptions): IA
             harborVersion
           })
         : undefined
-    return {
+    const snapshot = {
       catalog,
       rejected: lastResult.rejected,
       agentsDir,
@@ -598,8 +633,11 @@ export function createAgentPluginManager(options: AgentPluginManagerOptions): IA
       hostApiVersion,
       harborVersion,
       canManageLocal,
+      ...(canManageLocal ? { transfers: transferSnapshot() } : {}),
       ...(updates ? { updates } : {})
     }
+    if (canManageLocal) lastManagedSnapshot = snapshot
+    return snapshot
   }
 
   async function purgePluginDataDirIfRequested(
@@ -663,7 +701,7 @@ export function createAgentPluginManager(options: AgentPluginManagerOptions): IA
     if (backupDir) {
       await rm(backupDir, { recursive: true, force: true }).catch(() => {})
     }
-    return ok(await buildSnapshot(canManageLocal))
+    return ok({ ...await buildSnapshot(canManageLocal), installedPluginId: pluginId })
   }
 
   return {
@@ -688,7 +726,12 @@ export function createAgentPluginManager(options: AgentPluginManagerOptions): IA
       return runExclusive(() => readAgentLinksFile(linksFilePath))
     },
 
-    snapshot(canManageLocal: boolean): Promise<AgentPluginsResult> {
+    snapshot(canManageLocal: boolean, progressOnly?: boolean): Promise<AgentPluginsResult> {
+      // Polling must not probe CLI binaries or wait behind the activation lock.
+      if (progressOnly && canManageLocal && lastManagedSnapshot &&
+          transferSnapshot().some(task => task.phase !== 'done' && task.phase !== 'failed')) {
+        return Promise.resolve({ ...lastManagedSnapshot, transfers: transferSnapshot() })
+      }
       return runExclusive(async () => {
         await performScan(false)
         return buildSnapshot(canManageLocal)
@@ -777,7 +820,7 @@ export function createAgentPluginManager(options: AgentPluginManagerOptions): IA
           await writeAgentLinksFileAtomic(linksFilePath, [...currentLinks, absDir])
         }
         await performScan(true, absDir)
-        return ok(await buildSnapshot(canManageLocal))
+        return ok({ ...await buildSnapshot(canManageLocal), installedPluginId: validated.manifest.kind })
       })
     },
 
@@ -802,7 +845,7 @@ export function createAgentPluginManager(options: AgentPluginManagerOptions): IA
         )
       }
       const bytes = Buffer.from(trimmed, 'base64')
-      const decoded = decodeHarborAgentPackage(bytes, { requireSignature: false })
+      const decoded = decodeHarborAgentPackage(bytes)
       if (!decoded.ok) return Promise.resolve(decoded)
 
       return runExclusive(() =>
@@ -817,17 +860,19 @@ export function createAgentPluginManager(options: AgentPluginManagerOptions): IA
       if (!canManageLocal) {
         return err(createHarborError('UNAUTHORIZED', '仅本机或全信任设备可检查线上插件更新'))
       }
-      const fetched = await fetchVerifiedAgentsIndex({
-        registryUrl: registryUrl ?? options.onlineRegistryUrl,
-        trustedPublicKeyPems: options.onlineTrustedPublicKeys,
-        fetchImpl: options.fetchImpl
-      })
-      if (!fetched.ok) return fetched
+      return trackTransfer('', async report => {
+        const fetched = await fetchVerifiedAgentsIndex({
+          onRetry: () => report('retrying'),
+          registryUrl: registryUrl ?? options.onlineRegistryUrl,
+          fetchImpl: options.fetchImpl
+        })
+        if (!fetched.ok) return fetched
 
-      return runExclusive(async () => {
-        await performScan(false)
-        lastVerifiedIndex = fetched.value.index
-        return ok(await buildSnapshot(canManageLocal))
+        return runExclusive(async () => {
+          await performScan(false)
+          lastVerifiedIndex = fetched.value.index
+          return ok(await buildSnapshot(canManageLocal))
+        })
       })
     },
 
@@ -845,56 +890,62 @@ export function createAgentPluginManager(options: AgentPluginManagerOptions): IA
         return err(createHarborError('INVALID_ARGUMENT', `无效的插件 ID "${pluginId}"`))
       }
 
-      const fetched = await fetchVerifiedAgentsIndex({
-        registryUrl: registryUrl ?? options.onlineRegistryUrl,
-        trustedPublicKeyPems: options.onlineTrustedPublicKeys,
-        fetchImpl: options.fetchImpl
-      })
-      if (!fetched.ok) return fetched
-
-      const entry = fetched.value.index.plugins.find((p) => p.id === trimmedId)
-      if (!entry) {
-        await runExclusive(async () => {
-          lastVerifiedIndex = fetched.value.index
+      return trackTransfer(trimmedId, async report => {
+        const fetched = await fetchVerifiedAgentsIndex({
+          onRetry: () => report('retrying'),
+          registryUrl: registryUrl ?? options.onlineRegistryUrl,
+          fetchImpl: options.fetchImpl
         })
-        return err(
-          createHarborError('NOT_FOUND', `线上插件源中未找到适配器 "${trimmedId}"`)
-        )
-      }
+        if (!fetched.ok) return fetched
 
-      if (expectedPackage && (entry.version !== expectedPackage.version ||
-          entry.sha256 !== expectedPackage.sha256 || entry.downloadUrl !== expectedPackage.downloadUrl)) {
-        return err(createHarborError('CONFLICT', '线上插件版本、来源或内容已变化，请重新检查并确认安装'))
-      }
-      const compat = evaluateAdapterCompatibility({
-        adapterApiVersion: entry.adapterApiVersion,
-        minHarborVersion: entry.minHarborVersion,
-        hostApiVersion,
-        minSupportedMajor,
-        harborVersion
-      })
-      if (!compat.compatible) {
-        await runExclusive(async () => {
-          lastVerifiedIndex = fetched.value.index
+        const entry = fetched.value.index.plugins.find((p) => p.id === trimmedId)
+        if (!entry) {
+          await runExclusive(async () => {
+            lastVerifiedIndex = fetched.value.index
+          })
+          return err(
+            createHarborError('NOT_FOUND', `线上插件源中未找到适配器 "${trimmedId}"`)
+          )
+        }
+
+        if (expectedPackage && (entry.version !== expectedPackage.version ||
+            entry.sha256 !== expectedPackage.sha256 || entry.downloadUrl !== expectedPackage.downloadUrl)) {
+          return err(createHarborError('CONFLICT', '线上插件版本、来源或内容已变化，请重新检查并确认安装'))
+        }
+        const compat = evaluateAdapterCompatibility({
+          adapterApiVersion: entry.adapterApiVersion,
+          minHarborVersion: entry.minHarborVersion,
+          hostApiVersion,
+          minSupportedMajor,
+          harborVersion
         })
-        return err(createHarborError('INVALID_ARGUMENT', compat.message))
-      }
+        if (!compat.compatible) {
+          await runExclusive(async () => {
+            lastVerifiedIndex = fetched.value.index
+          })
+          return err(createHarborError('INVALID_ARGUMENT', compat.message))
+        }
 
-      const downloaded = await downloadVerifiedOnlinePackage(entry, {
-        trustedPublicKeyPems: options.onlineTrustedPublicKeys,
-        allowLoopback: fetched.value.allowLoopback,
-        fetchImpl: options.fetchImpl
-      })
-      if (!downloaded.ok) {
-        await runExclusive(async () => {
-          lastVerifiedIndex = fetched.value.index
+        report('downloading', 0, entry.size)
+        const downloaded = await downloadVerifiedOnlinePackage(entry, {
+          onRetry: () => report('retrying'),
+          onBytes: received => report('downloading', received, entry.size),
+          onVerify: () => report('verifying'),
+          allowLoopback: fetched.value.allowLoopback,
+          fetchImpl: options.fetchImpl
         })
-        return downloaded
-      }
+        if (!downloaded.ok) {
+          await runExclusive(async () => {
+            lastVerifiedIndex = fetched.value.index
+          })
+          return downloaded
+        }
 
-      return runExclusive(async () => {
-        lastVerifiedIndex = fetched.value.index
-        return installDecodedPackageAndActivateUnlocked(downloaded.value, canManageLocal)
+        report('installing')
+        return runExclusive(async () => {
+          lastVerifiedIndex = fetched.value.index
+          return installDecodedPackageAndActivateUnlocked(downloaded.value, canManageLocal)
+        })
       })
     },
 

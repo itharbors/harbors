@@ -9,6 +9,7 @@ import {
   isBuiltinAgentKind,
   isValidAdapterId,
   isValidCustomAdapterId,
+  ONLINE_PLUGIN_RPC_TIMEOUT_MS,
   MAX_HARBOR_AGENT_PACKAGE_BYTES,
   RPC_METHOD,
   type AgentPluginDiagnostic,
@@ -183,7 +184,7 @@ export async function runAgentPluginSubcommand(
         exitCode: 2,
         error: createHarborError(
           'INVALID_ARGUMENT',
-          `Adapter id "${slug}" matches a built-in Harbor engine; choose another slug (or pass --force to create an override template).`
+          `Adapter id "${slug}" matches an official plugin ID; choose another slug (or pass --force to create an override template).`
         )
       }
     }
@@ -316,7 +317,6 @@ export async function runAgentPluginSubcommand(
   if (sub === 'pack') {
     const targetDir = input.positionals[0] ?? stringFlag(input.flags, 'dir', 'path') ?? '.'
     const absDir = path.resolve(targetDir)
-    const signKeyPath = stringFlag(input.flags, 'sign')
     const outFlag = stringFlag(input.flags, 'out')
 
     const validated = await validateFolderLocally(absDir, 'managed', {
@@ -350,25 +350,9 @@ export async function runAgentPluginSubcommand(
       bundle = bundled.bundle
     }
 
-    let privateKeyPem: string | undefined
-    if (signKeyPath) {
-      try {
-        privateKeyPem = await readFile(path.resolve(signKeyPath), 'utf8')
-      } catch (cause) {
-        return {
-          exitCode: 1,
-          error: createHarborError(
-            'INVALID_ARGUMENT',
-            `无法读取签名私钥 "${signKeyPath}"：${cause instanceof Error ? cause.message : String(cause)}`
-          )
-        }
-      }
-    }
-
     const encoded = encodePackageBytes({
       manifest: validated.manifestJson,
-      bundle,
-      privateKeyPem
+      bundle
     })
     if (!encoded.ok) {
       return { exitCode: 1, error: encoded.error }
@@ -398,13 +382,9 @@ export async function runAgentPluginSubcommand(
         outPath,
         size: encoded.bytes.byteLength,
         sha256: encoded.fileSha256,
-        contentSha256: encoded.pkg.sha256,
-        signed: Boolean(encoded.pkg.signature),
-        ...(encoded.pkg.signature
-          ? { keyFingerprint: encoded.pkg.signature.keyFingerprint }
-          : {})
+        contentSha256: encoded.pkg.sha256
       },
-      text: `Packed Agent Adapter "${encoded.pkg.manifest.id}" v${encoded.pkg.manifest.version} -> ${outPath} (${encoded.bytes.byteLength} bytes${encoded.pkg.signature ? `, signed ${encoded.pkg.signature.keyFingerprint.slice(0, 16)}` : ''})`
+      text: `Packed Agent Adapter "${encoded.pkg.manifest.id}" v${encoded.pkg.manifest.version} -> ${outPath} (${encoded.bytes.byteLength} bytes)`
     }
   }
 
@@ -453,7 +433,7 @@ export async function runAgentPluginSubcommand(
         }
       }
       const bytes = await readFile(absTarget)
-      const decoded = decodePackageBytes(bytes, false)
+      const decoded = decodePackageBytes(bytes)
       if (!decoded.ok) {
         return { exitCode: 1, error: decoded.error }
       }
@@ -941,7 +921,7 @@ export async function runAgentPluginSubcommand(
             action: 'checkUpdates',
             ...(registryUrl ? { registryUrl } : {})
           },
-          30_000
+          ONLINE_PLUGIN_RPC_TIMEOUT_MS
         )
         if (!checkRes.ok) return { exitCode: 1, error: checkRes.error }
         const allUpdates = checkRes.value.updates ?? []
@@ -987,9 +967,10 @@ export async function runAgentPluginSubcommand(
             {
               action: 'installOnline',
               pluginId: targetId,
+              expectedPackage: { version: item.remoteVersion, sha256: item.sha256, downloadUrl: item.downloadUrl },
               ...(registryUrl ? { registryUrl } : {})
             },
-            30_000
+            ONLINE_PLUGIN_RPC_TIMEOUT_MS
           )
           if (!installRes.ok) return { exitCode: 1, error: installRes.error }
           return {
@@ -1019,9 +1000,10 @@ export async function runAgentPluginSubcommand(
             {
               action: 'installOnline',
               pluginId: cand.id,
+              expectedPackage: { version: cand.remoteVersion, sha256: cand.sha256, downloadUrl: cand.downloadUrl },
               ...(registryUrl ? { registryUrl } : {})
             },
-            30_000
+            ONLINE_PLUGIN_RPC_TIMEOUT_MS
           )
           if (!installRes.ok) return { exitCode: 1, error: installRes.error }
           updatedList.push({ id: cand.id, version: cand.remoteVersion })

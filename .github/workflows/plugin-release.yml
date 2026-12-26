@@ -24,12 +24,12 @@ on:
         type: string
         default: ''
       base_url:
-        description: 'Base download URL written into agents-index.json (defaults to GitHub Release asset URL or https://itharbors.github.io/plugins)'
+        description: 'Base download URL written into agents-index.json (defaults to GitHub Release asset URL)'
         required: false
         type: string
         default: ''
       existing_index_url:
-        description: 'Existing online agents-index.json URL for single-plugin merge (defaults to rolling Release tag agent-plugins or https://itharbors.github.io/plugins/agents-index.json)'
+        description: 'Existing online agents-index.json URL for single-plugin merge (defaults to rolling Release tag agent-plugins)'
         required: false
         type: string
         default: ''
@@ -43,7 +43,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: plugin-release-${{ github.ref }}
+  group: agent-plugins-rolling-index
   cancel-in-progress: false
 
 jobs:
@@ -72,7 +72,7 @@ jobs:
         run: pnpm check
 
   pack-and-release:
-    name: Pack, Sign & Publish Agent Plugins
+    name: Pack & Publish Agent Plugins
     needs: verify
     runs-on: ubuntu-latest
     environment: release
@@ -160,7 +160,7 @@ jobs:
           elif [ "$EVENT_NAME" = "push" ]; then
             BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
           else
-            BASE_URL="https://itharbors.github.io/plugins"
+            BASE_URL="https://github.com/${REPO}/releases/download/agent-plugins"
           fi
 
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
@@ -171,13 +171,7 @@ jobs:
           echo "existing_index_url=$INPUT_EXISTING_INDEX_URL" >> "$GITHUB_OUTPUT"
           echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
 
-      # When releasing a single engine (PLUGIN != 'all'), fetch the live signed
-      # agents-index.json from either explicit existing_index_url, the rolling
-      # GitHub Release tag `agent-plugins`, or the official Pages URL so other
-      # built-in engines remain intact in the merged index. `pack-online-agents.mjs`
-      # strictly validates AgentsIndexV1Schema and verifies the Ed25519 signature
-      # before merging.
-      - name: Fetch existing signed agents-index.json for single-plugin merge
+      - name: Fetch existing agents-index.json for single-plugin merge
         id: existing_index
         if: steps.meta.outputs.plugin != 'all'
         env:
@@ -192,44 +186,21 @@ jobs:
           elif gh release download agent-plugins --pattern 'agents-index.json' --dir "$DEST_DIR" --clobber 2>/dev/null; then
             echo "Downloaded existing agents-index.json from rolling GitHub Release tag 'agent-plugins'"
           else
-            echo "Rolling release 'agent-plugins' not found; falling back to https://itharbors.github.io/plugins/agents-index.json"
-            if ! curl -fsSL "https://itharbors.github.io/plugins/agents-index.json" -o "$DEST_FILE"; then
-              echo "::error::Cannot release single plugin '${PLUGIN}' without an existing signed agents-index.json. Publish a full 'plugin-vX.Y.Z' (all) release first."
-              exit 1
-            fi
+            echo "::error::Cannot merge plugin without the current agents-index.json"
+            exit 1
           fi
           echo "path=$DEST_FILE" >> "$GITHUB_OUTPUT"
 
-      - name: Prepare Ed25519 signing key
-        id: key
-        env:
-          RELEASE_KEY: ${{ secrets.HARBOR_RELEASE_ED25519_KEY }}
-        run: |
-          if [ -z "$RELEASE_KEY" ]; then
-            echo "::error::Missing secret HARBOR_RELEASE_ED25519_KEY in release environment"
-            exit 1
-          fi
-          KEY_FILE="$(mktemp)"
-          chmod 600 "$KEY_FILE"
-          if echo "$RELEASE_KEY" | grep -q 'BEGIN PRIVATE KEY'; then
-            printf '%s\n' "$RELEASE_KEY" > "$KEY_FILE"
-          else
-            printf '%s' "$RELEASE_KEY" | base64 --decode > "$KEY_FILE"
-          fi
-          echo "path=$KEY_FILE" >> "$GITHUB_OUTPUT"
-
-      - name: Pack & sign .harbor-agent bundles and agents-index.json
+      - name: Pack .harbor-agent bundles and agents-index.json
         env:
           PLUGIN: ${{ steps.meta.outputs.plugin }}
           EXPLICIT_VERSION: ${{ steps.meta.outputs.explicit_version }}
           BASE_URL: ${{ steps.meta.outputs.base_url }}
-          KEY_FILE: ${{ steps.key.outputs.path }}
           EXISTING_INDEX_PATH: ${{ steps.existing_index.outputs.path }}
         run: |
           ARGS=(
             --plugin "$PLUGIN"
             --base-url "$BASE_URL"
-            --private-key "$KEY_FILE"
             --out-dir dist-plugins
           )
           if [ -n "$EXPLICIT_VERSION" ]; then
@@ -240,13 +211,7 @@ jobs:
           fi
           node scripts/pack-online-agents.mjs "${ARGS[@]}"
 
-      - name: Clean up signing key
-        if: always() && steps.key.outputs.path != ''
-        env:
-          KEY_FILE: ${{ steps.key.outputs.path }}
-        run: rm -f "$KEY_FILE"
-
-      - name: Upload signed plugin artifacts
+      - name: Upload plugin artifacts
         uses: actions/upload-artifact@v4
         with:
           name: agent-plugins-${{ steps.meta.outputs.tag }}
@@ -254,10 +219,8 @@ jobs:
           if-no-files-found: error
 
       # Publishes the immutable versioned Release tag (`plugin-*`) AND syncs the
-      # merged signed `agents-index.json` + `.harbor-agent` bundle(s) onto the
-      # rolling Release tag `agent-plugins` (for non-prerelease tags). If hosting
-      # a static mirror at https://itharbors.github.io/plugins, sync `dist-plugins/*`
-      # from `agent-plugins` to the static site repository after publishing.
+      # merged `agents-index.json` + `.harbor-agent` bundle(s) onto the
+      # rolling Release tag `agent-plugins` (for non-prerelease tags).
       - name: Publish GitHub Release & sync rolling agent-plugins index
         if: github.event_name == 'push'
         env:
@@ -265,7 +228,7 @@ jobs:
           TAG: ${{ steps.meta.outputs.tag }}
           PRERELEASE: ${{ steps.meta.outputs.prerelease }}
         run: |
-          FLAGS=(--title "$TAG" --generate-notes)
+          FLAGS=(--latest=false --title "$TAG" --generate-notes)
           if [ "$PRERELEASE" = "true" ]; then
             FLAGS+=(--prerelease)
           fi
@@ -277,6 +240,6 @@ jobs:
             else
               gh release create agent-plugins dist-plugins/* \
                 --title "Harbors Agent Plugins (Rolling Index)" \
-                --notes "Rolling Ed25519-signed agents-index.json and .harbor-agent hot-update bundles (latest sync from ${TAG})."
+                --notes "Rolling agents-index.json and .harbor-agent hot-update bundles (latest sync from ${TAG})."
             fi
           fi

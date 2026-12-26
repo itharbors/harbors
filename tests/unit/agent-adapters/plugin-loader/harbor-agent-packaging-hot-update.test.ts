@@ -1,11 +1,10 @@
-import { generateKeyPairSync } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   createAgentPluginManager,
   createAgentRegistry,
@@ -30,7 +29,6 @@ async function makeTempDir(prefix: string): Promise<string> {
 }
 
 afterEach(async () => {
-  delete process.env.HARBOR_AGENT_PLUGIN_PUBLIC_KEYS
   delete process.env.HARBOR_AGENT_PLUGIN_REGISTRY_URL
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()
@@ -41,22 +39,111 @@ afterEach(async () => {
 })
 
 describe('ADR-0023: .harbor-agent packaging, zero-cache <sha256>.mjs hot update, dataDir persistence & dynamic ACP delegation', () => {
-  it('packs all 5 built-in engines into signed .harbor-agent bundles, hot-overrides baseline, and restores baseline on uninstall', async () => {
+  it('reports independent streamed bytes across snapshots and prevents duplicate work', async () => {
+    const root = await makeTempDir('hb-progress-')
+    const streams = new Map<string, ReadableStreamDefaultController<Uint8Array>>()
+    const plugins = ['one', 'two'].map(id => ({
+      id, displayName: id, version: '1.0.0', adapterApiVersion: '1.0', description: id,
+      downloadUrl: 'https://example.org/' + id, size: 100, sha256: '0'.repeat(64)
+    }))
+    const registry = createAgentRegistry()
+    const manager = createAgentPluginManager({
+      registry, agentsDir: path.join(root, 'agents'),
+      fetchImpl: async url => {
+        const entry = plugins.find(p => p.downloadUrl === String(url))
+        if (!entry) return Response.json({ format: 'harbor-agents-index-v1', plugins })
+        return new Response(new ReadableStream<Uint8Array>({
+          start(controller) {
+            streams.set(entry.id, controller)
+            controller.enqueue(new Uint8Array(entry.id === 'one' ? 25 : 70))
+          }
+        }))
+      }
+    })
+    await manager.checkUpdates(true)
+    const installs = plugins.map(p => manager.installOnline(p.id, true))
+    const duplicate = await manager.installOnline('one', true)
+    expect(!duplicate.ok && duplicate.error.code).toBe('CONFLICT')
+    const catalog = vi.spyOn(registry, 'catalog')
+    await vi.waitFor(async () => {
+      const snapshot = await manager.snapshot(true, true)
+      expect(snapshot.transfers?.filter(t => t.id)).toMatchObject([
+        { id: 'one', phase: 'downloading', received: 25, total: 100 },
+        { id: 'two', phase: 'downloading', received: 70, total: 100 }
+      ])
+    })
+    expect(catalog).not.toHaveBeenCalled()
+    catalog.mockRestore()
+    expect((await manager.snapshot(false)).transfers).toBeUndefined()
+    streams.forEach(controller => controller.close())
+    expect((await Promise.all(installs)).every(result => !result.ok)).toBe(true)
+    expect((await manager.snapshot(true)).transfers?.filter(t => t.phase === 'failed')).toHaveLength(2)
+  })
+
+  it('preserves both failures and never changes the index host', async () => {
+    const root = await makeTempDir('hb-retry-')
+    const urls: string[] = []
+    const manager = createAgentPluginManager({
+      registry: createAgentRegistry(), agentsDir: path.join(root, 'agents'),
+      fetchImpl: async url => {
+        urls.push(String(url))
+        if (urls.length === 1) throw new Error('fetch failed', { cause: new Error('ECONNRESET') })
+        return new Response(null, { status: 502 })
+      }
+    })
+    const result = await manager.checkUpdates(true)
+    expect(urls).toEqual(Array(2).fill('https://github.com/itharbors/harbors/releases/download/agent-plugins/agents-index.json'))
+    expect(!result.ok && result.error.message).toMatch(/ECONNRESET.*HTTP 502/)
+  })
+
+  it('retries the same source on 503, pins the checked version and rejects corrupt unsigned packages before activation', async () => {
+    const root = await makeTempDir('hb-online-')
+    const metadata = {
+      id: 'test-online', version: '1.0.0', adapterApiVersion: '1.0',
+      displayName: 'Online', description: 'Test online install', driver: 'pty' as const
+    }
+    const packed = encodeHarborAgentPackage({ manifest: { ...metadata, defaultCommand: 'sh' } })
+    if (!packed.ok) throw new Error(packed.error.message)
+    const { bytes, fileSha256: sha256 } = packed.value
+    const entry = { ...metadata, sha256, size: bytes.length, downloadUrl: 'https://example.org/test.harbor-agent' }
+    const registry = createAgentRegistry()
+    let corrupt = true
+    let calls = 0
+    const manager = createAgentPluginManager({
+      registry, agentsDir: path.join(root, 'agents'),
+      fetchImpl: async url => {
+        if (++calls === 1) return new Response(null, { status: 503 })
+        if (String(url) === entry.downloadUrl)
+          return new Response(new Uint8Array(corrupt ? Buffer.alloc(bytes.length) : bytes))
+        return Response.json({ format: 'harbor-agents-index-v1', plugins: [entry] })
+      }
+    })
+    expect(calls).toBe(0)
+    const checked = await manager.checkUpdates(true)
+    expect(checked.ok && checked.value.updates?.[0]?.sha256).toBe(sha256)
+    expect(calls).toBe(2)
+    const changed = await manager.installOnline(entry.id, true, undefined, { ...entry, version: '0.9.0' })
+    expect(!changed.ok && changed.error.code).toBe('CONFLICT')
+    const bad = await manager.installOnline(entry.id, true, undefined, entry)
+    expect(!bad.ok && bad.error.message).toContain('SHA-256')
+    expect(registry.getAdapter(entry.id)).toBeFalsy()
+    corrupt = false
+    const installed = await manager.installOnline(entry.id, true, undefined, entry)
+    expect(installed.ok && installed.value.installedPluginId).toBe(entry.id)
+  })
+
+  it('packs all 5 built-in engines into unsigned .harbor-agent bundles, hot-overrides baseline, and restores baseline on uninstall', async () => {
     const root = await makeTempDir('hb-pack-builtins-')
     const outDir = path.join(root, 'dist-plugins')
     const agentsDir = path.join(root, 'config', 'agents')
     const dataRootDir = path.join(root, 'data', 'plugins')
 
-    const kp = generateKeyPairSync('ed25519')
-    const privPem = kp.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
-    const pubPem = kp.publicKey.export({ type: 'spki', format: 'pem' }).toString()
 
     const packed = await packOnlineAgents({
       rootDir: process.cwd(),
       outDir,
       plugin: 'all',
       version: '0.9.0',
-      privateKeyPem: privPem
     })
 
     expect(packed.packages.map((p) => p.id)).toEqual([
@@ -81,7 +168,6 @@ describe('ADR-0023: .harbor-agent packaging, zero-cache <sha256>.mjs hot update,
       registry,
       agentsDir,
       pluginDataRootDir: dataRootDir,
-      onlineTrustedPublicKeys: [pubPem],
       importModule: nativeEsmImport
     })
 
@@ -331,7 +417,7 @@ describe('ADR-0023: .harbor-agent packaging, zero-cache <sha256>.mjs hot update,
     await spawned.value.stop()
   })
 
-  it('supports CLI pack fallback without esbuild and CLI offline harbor agent update against signed loopback index', async () => {
+  it('supports CLI pack fallback without esbuild and CLI offline harbor agent update against unsigned loopback index', async () => {
     const root = await makeTempDir('hb-cli-pack-update-')
     const harborHome = path.join(root, 'home')
     const srcDir = path.join(root, 'my-single-plugin')
@@ -385,12 +471,8 @@ describe('ADR-0023: .harbor-agent packaging, zero-cache <sha256>.mjs hot update,
     expect(relNoEsbuild.exitCode).toBe(1)
     expect(relNoEsbuild.error?.code).toBe('UNAVAILABLE')
 
-    // Serve signed online registry on 127.0.0.1 and run `harbor agent update` offline
+    // Serve unsigned online registry on 127.0.0.1 and run `harbor agent update` offline
     const onlineOut = path.join(root, 'online')
-    const kp = generateKeyPairSync('ed25519')
-    const privPem = kp.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
-    const pubPem = kp.publicKey.export({ type: 'spki', format: 'pem' }).toString()
-    process.env.HARBOR_AGENT_PLUGIN_PUBLIC_KEYS = pubPem
 
     const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
       const fileName = (req.url ?? '/').split('?')[0]!.replace(/^\/+/, '')
@@ -412,7 +494,6 @@ describe('ADR-0023: .harbor-agent packaging, zero-cache <sha256>.mjs hot update,
         plugin: 'generic',
         version: '0.5.0',
         baseUrl,
-        privateKeyPem: privPem
       })
 
       const checkCli = await runAgentCommand({
@@ -453,7 +534,7 @@ describe('ADR-0023: .harbor-agent packaging, zero-cache <sha256>.mjs hot update,
     }
   })
 
-  it('P1-4 & P1-5 & P1-1: enforces 2 MiB package cap, verifies Ed25519 signature on --existing-index merge, cleans stale temp dirs, and serializes concurrent installLink calls', async () => {
+  it('P1-4 & P1-5 & P1-1: enforces 2 MiB package cap, validates index schema on --existing-index merge, cleans stale temp dirs, and serializes concurrent installLink calls', async () => {
     const root = await makeTempDir('hb-p14-p15-')
     const outAll = path.join(root, 'out-all')
     const outSingle = path.join(root, 'out-single')
@@ -466,18 +547,13 @@ describe('ADR-0023: .harbor-agent packaging, zero-cache <sha256>.mjs hot update,
       expect(oversizeDecoded.error.message).toContain('2 MiB')
     }
 
-    // 2. P1-5: packOnlineAgents merges verified --existing-index and rejects tampered/unsigned/rogue indices
-    const trustedKp = generateKeyPairSync('ed25519')
-    const rogueKp = generateKeyPairSync('ed25519')
-    const trustedPriv = trustedKp.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
-    const roguePriv = rogueKp.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
+    // 2. P1-5: packOnlineAgents merges --existing-index and rejects invalid metadata
 
     const initialAll = await packOnlineAgents({
       rootDir: process.cwd(),
       outDir: outAll,
       plugin: 'all',
       version: '0.2.0',
-      privateKeyPem: trustedPriv
     })
     expect(initialAll.index.plugins).toHaveLength(5)
 
@@ -487,19 +563,18 @@ describe('ADR-0023: .harbor-agent packaging, zero-cache <sha256>.mjs hot update,
       outDir: outSingle,
       plugin: 'codex',
       version: '0.2.5',
-      privateKeyPem: trustedPriv,
       existingIndexPath: initialAll.indexPath
     })
     expect(mergedSingle.index.plugins).toHaveLength(5)
     expect(mergedSingle.index.plugins.find((p) => p.id === 'codex')?.version).toBe('0.2.5')
     expect(mergedSingle.index.plugins.find((p) => p.id === 'claude')?.version).toBe('0.2.0')
 
-    // Tampered existing-index.json MUST fail signature verification
+    // Tampered existing-index.json MUST fail schema validation
     const tamperedIndexPath = path.join(root, 'tampered-index.json')
     const tamperedObj = JSON.parse(await readFile(initialAll.indexPath, 'utf8')) as {
       plugins: Array<{ downloadUrl: string }>
     }
-    tamperedObj.plugins[0]!.downloadUrl = 'https://evil.example.com/pwn.harbor-agent'
+    tamperedObj.plugins[0]!.downloadUrl = 'invalid-url'
     await writeFile(tamperedIndexPath, JSON.stringify(tamperedObj), 'utf8')
     await expect(
       packOnlineAgents({
@@ -507,30 +582,10 @@ describe('ADR-0023: .harbor-agent packaging, zero-cache <sha256>.mjs hot update,
         outDir: path.join(root, 'out-tampered'),
         plugin: 'codex',
         version: '0.2.6',
-        privateKeyPem: trustedPriv,
         existingIndexPath: tamperedIndexPath
       })
-    ).rejects.toThrow(/signature verification/i)
+    ).rejects.toThrow(/schema validation/i)
 
-    // Rogue-key-signed existing-index.json MUST be rejected when packing with trustedPriv
-    const rogueOut = path.join(root, 'out-rogue')
-    const roguePacked = await packOnlineAgents({
-      rootDir: process.cwd(),
-      outDir: rogueOut,
-      plugin: 'generic',
-      version: '0.2.0',
-      privateKeyPem: roguePriv
-    })
-    await expect(
-      packOnlineAgents({
-        rootDir: process.cwd(),
-        outDir: path.join(root, 'out-rogue-merge'),
-        plugin: 'codex',
-        version: '0.2.6',
-        privateKeyPem: trustedPriv,
-        existingIndexPath: roguePacked.indexPath
-      })
-    ).rejects.toThrow(/signature verification/i)
 
     // 3. P1-1: Startup cleanup removes .staging-* / .backup-* / .rollback-* while preserving .plugin-data,
     // and concurrent installLink calls serialize without losing entries in agent-links.json
@@ -590,7 +645,6 @@ describe('ADR-0023: .harbor-agent packaging, zero-cache <sha256>.mjs hot update,
       agentsDir,
       linksFilePath,
       onlineRegistryUrl: 'https://plugins.example.com/agents-index.json',
-      onlineTrustedPublicKeys: [trustedKp.publicKey.export({ type: 'spki', format: 'pem' }).toString()],
       fetchImpl: () =>
         new Promise<Response>((resolve) => {
           releaseSlowFetch = resolve
