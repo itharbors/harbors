@@ -160,3 +160,33 @@ it('stays expanded when quotes are attached even without focus', () => {
     'hb-chat__composer-card--expanded'
   )
 })
+
+it('keeps the model inline and moves other controls into settings as the footer narrows', () => {
+  let measure = () => {}
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: () => void) {}
+    observe(target: HTMLElement) {
+      if (target.classList.contains('hb-chat__composer-footer-left')) measure = this.callback
+    }
+    disconnect() {}
+  })
+  const props = makeProps({
+    draft: 'draft',
+    configOptions: [
+      { id: 'model', type: 'select', category: 'model', name: 'Model', currentValue: 'm', options: [{ value: 'm', name: 'Model' }] },
+      { ...MODE_OPTIONS[0]!, currentValue: 'bypass' }
+    ]
+  })
+  act(() => root.render(<ComposerDock {...props} />))
+  const footer = document.querySelector('.hb-chat__composer-footer-left')!
+  let width = 260
+  Object.defineProperty(footer, 'clientWidth', { get: () => width })
+  act(() => measure())
+  expect(footer.querySelector('.hb-chat__config-select--model')).not.toBeNull()
+  expect(footer.querySelector('.hb-chat__config-select--compact')).toBeNull()
+  expect(footer.querySelector('.hb-chat__config-trigger-wrap [data-warning]')).not.toBeNull()
+  width = 800
+  act(() => measure())
+  expect(footer.querySelectorAll('v-select')).toHaveLength(2)
+  expect(footer.querySelector('.hb-chat__config-trigger-wrap')).toBeNull()
+})

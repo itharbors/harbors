@@ -46,7 +46,7 @@ function makeWorker(
 }
 
 describe('WorkerMascotPerch 4 visual states & floating Worker list popover', () => {
-  it('renders nothing when a normal session has 0 workers and is not a child worker', () => {
+  it('shows a decorative robot without a counter or menu when there are no workers', () => {
     act(() => {
       root.render(
         <>
@@ -58,7 +58,9 @@ describe('WorkerMascotPerch 4 visual states & floating Worker list popover', () 
         </>
       )
     })
-    expect(document.querySelector('.hb-worker-perch')).toBeNull()
+    expect(document.querySelector('.hb-worker-perch--idle .hb-worker-mascot__svg')).not.toBeNull()
+    expect(document.querySelector('.hb-worker-mascot__bubble')).toBeNull()
+    expect(document.querySelector('v-button.hb-worker-perch')).toBeNull()
   })
 
   it('transitions accurately across ① idle, ② running, ③ warning/error, and ④ inside-child states', () => {
@@ -365,14 +367,10 @@ describe('WorkerMascotPerch 4 visual states & floating Worker list popover', () 
     expect(headGroup.querySelectorAll('.hb-worker-mascot__eye')).toHaveLength(2)
     expect(pawsGroup.querySelectorAll('.hb-worker-mascot__paw')).toHaveLength(2)
 
-    // Head shell extends below y=23 border skirt so lifting -2.5px leaves zero gap above paws/border
-    const headPath = headGroup.querySelector('path.hb-worker-mascot__head')?.getAttribute('d') ?? ''
-    expect(headPath).toContain('V26.2H8')
-    const clipRect = svg.querySelector('clipPath rect')!
-    expect(Number(clipRect.getAttribute('y'))).toBeLessThanOrEqual(-18)
-    expect(
-      Number(clipRect.getAttribute('y')) + Number(clipRect.getAttribute('height'))
-    ).toBeCloseTo(23.8, 1)
+    const shell = svg.querySelector('.hb-worker-mascot__head')!
+    expect(headGroup.contains(shell)).toBe(false)
+    expect(shell.getAttribute('d')).toContain('V23H8')
+    expect(svg.querySelector('clipPath')).toBeNull()
 
     const botCss = readFileSync(
       resolve(process.cwd(), 'frontend/feature-bot/internal/bot.css'),

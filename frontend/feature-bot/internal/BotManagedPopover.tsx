@@ -1,5 +1,5 @@
 import { ComposerPerchAction } from '../../plugin-api/index.js'
-import { useContext, useEffect, useId, useMemo, useState } from 'react'
+import { useContext, useEffect, useMemo, useState } from 'react'
 import type { AgentStatus, BotRecord, SessionRecord, WorkspaceInfo } from '@harbor/contracts'
 import {
   Badge,
@@ -440,8 +440,6 @@ function PeekingRobotSvg({
   readonly visualState: WorkerMascotVisualState
   readonly open: boolean
 }) {
-  const rawClipId = useId()
-  const headClipId = `hb-mascot-head-clip-${rawClipId.replace(/[^a-zA-Z0-9_-]/g, '')}`
   const glowing =
     visualState === 'running' || visualState === 'warning' || visualState === 'error'
   const eyeCy = open ? 14.2 : glowing ? 15.3 : 15.45
@@ -456,77 +454,61 @@ function PeekingRobotSvg({
         fill="none"
         aria-hidden="true"
       >
-        <defs>
-          <clipPath id={headClipId}>
-            <rect x="-14" y="-20" width="68" height="43.8" />
-          </clipPath>
-        </defs>
-        <g clipPath={`url(#${headClipId})`}>
-          <g className="hb-worker-mascot__head-group">
-            {glowing ? (
-              <circle
-                className="hb-worker-mascot__antenna-halo"
-                cx="20"
-                cy="2.6"
-                r={visualState === 'running' ? '4.2' : '4.5'}
-              />
-            ) : null}
-            <line
-              className="hb-worker-mascot__antenna-stem"
-              x1="20"
-              y1="3"
-              x2="20"
-              y2="7.5"
-              strokeWidth="1.6"
-              strokeLinecap="round"
-            />
+        <path
+          className="hb-worker-mascot__head"
+          d="M8 15C8 10.58 11.58 7.5 16 7.5H24C28.42 7.5 32 10.58 32 15V23H8V15Z"
+          strokeWidth="1.6"
+        />
+        <g className="hb-worker-mascot__head-group">
+          {glowing ? (
             <circle
-              className="hb-worker-mascot__antenna-tip"
+              className="hb-worker-mascot__antenna-halo"
               cx="20"
               cy="2.6"
-              r={glowing ? '2.15' : '1.9'}
+              r={visualState === 'running' ? '4.2' : '4.5'}
             />
-            <rect
-              className="hb-worker-mascot__ear"
-              x="5.5"
-              y="13.5"
-              width="2.5"
-              height="5"
-              rx="1.2"
-            />
-            <rect
-              className="hb-worker-mascot__ear"
-              x="32"
-              y="13.5"
-              width="2.5"
-              height="5"
-              rx="1.2"
-            />
-            <path
-              className="hb-worker-mascot__head"
-              d="M8 15C8 10.58 11.58 7.5 16 7.5H24C28.42 7.5 32 10.58 32 15V26.2H8V15Z"
-              strokeWidth="1.6"
-            />
-            <rect
-              className="hb-worker-mascot__visor"
-              x="11.5"
-              y={visorY}
-              width="17"
-              height="7"
-              rx="3.5"
-            />
-            <circle className="hb-worker-mascot__eye" cx="16" cy={eyeCy} r={eyeRadius} />
-            <circle className="hb-worker-mascot__eye" cx="24" cy={eyeCy} r={eyeRadius} />
-          </g>
+          ) : null}
           <line
-            className="hb-worker-mascot__head-base"
-            x1="8"
-            y1="23"
-            x2="32"
-            y2="23"
+            className="hb-worker-mascot__antenna-stem"
+            x1="20"
+            y1="3"
+            x2="20"
+            y2="7.5"
             strokeWidth="1.6"
             strokeLinecap="round"
           />
+          <circle
+            className="hb-worker-mascot__antenna-tip"
+            cx="20"
+            cy="2.6"
+            r={glowing ? '2.15' : '1.9'}
+          />
+          <rect
+            className="hb-worker-mascot__ear"
+            x="5.5"
+            y="13.5"
+            width="2.5"
+            height="5"
+            rx="1.2"
+          />
+          <rect
+            className="hb-worker-mascot__ear"
+            x="32"
+            y="13.5"
+            width="2.5"
+            height="5"
+            rx="1.2"
+          />
+          <rect
+            className="hb-worker-mascot__visor"
+            x="11.5"
+            y={visorY}
+            width="17"
+            height="7"
+            rx="3.5"
+          />
+          <circle className="hb-worker-mascot__eye" cx="16" cy={eyeCy} r={eyeRadius} />
+          <circle className="hb-worker-mascot__eye" cx="24" cy={eyeCy} r={eyeRadius} />
         </g>
         <g className="hb-worker-mascot__paws">
           <rect
@@ -581,8 +563,12 @@ export function WorkerMascotPerch({
     setShowAllCompleted(currentIsHiddenOlderDone)
   }, [currentSessionId, currentIsHiddenOlderDone])
 
-  if (workers.length === 0 && !isInsideChildWorker) {
-    return null
+  if (workers.length === 0 && !isInsideChildWorker && !action) {
+    return (
+      <span className="hb-worker-perch hb-worker-perch--idle" aria-hidden="true">
+        <PeekingRobotSvg visualState="idle" open={false} />
+      </span>
+    )
   }
 
   const presentation = deriveWorkerMascotPresentation({

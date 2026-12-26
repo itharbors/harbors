@@ -114,6 +114,7 @@ function SessionChat({
     invalidateTaskPrefill: true
   })
   const [quotes, setQuotes] = useState<readonly ChatQuoteItem[]>([])
+  const [workingHost, setWorkingHost] = useState<HTMLDivElement | null>(null)
   const [focusSignal, setFocusSignal] = useState(0)
   const [sideOpen, setSideOpen] = useState(false)
   const [createdSideSession, setCreatedSideSession] = useState<SessionRecord | null>(null)
@@ -841,6 +842,7 @@ function SessionChat({
                       resolveWorkerAction={workerAction}
                       sessionId={sessionId}
                       key={turn.turnId}
+                      workingHost={index === turns.length - 1 ? workingHost : null}
                       active={isRunning && index === turns.length - 1}
                       turn={turn}
                       onContinue={
@@ -1021,7 +1023,12 @@ function SessionChat({
               focusSignal={focusSignal}
               sideChatEnabled={sideChatSupported}
               onSideChatCommand={handleSideChatCommand}
-              composerPerch={composerPerch}
+              composerPerch={composerPerch ? (
+                <div className="hb-chat__perch-row">
+                  <div className="hb-chat__perch-status" ref={setWorkingHost} />
+                  {composerPerch}
+                </div>
+              ) : null}
               activeChildTaskCount={activeChildTaskCount}
               onStopChildTasks={
                 activeChildTaskCount > 0

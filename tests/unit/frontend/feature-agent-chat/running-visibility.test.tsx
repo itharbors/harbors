@@ -35,6 +35,24 @@ describe('Running turn UI visibility, streaming cursor idle convergence & workbl
     setLocale('en')
   })
 
+  it('moves the live status to the composer without duplicating it and clears it on completion', () => {
+    const feed = document.createElement('div')
+    const perch = document.createElement('div')
+    const root = createRoot(feed)
+    try {
+      const turn: AgentTurnModel = {
+        turnId: 'perch', status: 'running', messages: [], tools: [], startedAtMs: Date.now()
+      }
+      act(() => root.render(<TurnView active turn={turn} workingHost={perch} />))
+      expect(feed.querySelector('.hb-chat__working')).toBeNull()
+      expect(perch.querySelectorAll('.hb-chat__working')).toHaveLength(1)
+      act(() => root.render(<TurnView active={false} turn={{ ...turn, status: 'completed' }} workingHost={perch} />))
+      expect(perch.childElementCount).toBe(0)
+    } finally {
+      act(() => root.unmount())
+    }
+  })
+
   it('auto-retracts trailing streaming cursor after 1.5s of delta inactivity, reveals bottom working spinner + elapsed timer, and immediately restores cursor on new delta', () => {
     vi.useFakeTimers()
     const t0 = 10_000

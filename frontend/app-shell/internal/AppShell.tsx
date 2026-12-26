@@ -1888,7 +1888,7 @@ export function AppShell({ plugins = NO_PLUGINS }: { plugins?: readonly ShellPlu
           }
         : undefined
 
-      if (ownChildWorkers.length > 0) {
+      if (!isChildWorker || ownChildWorkers.length > 0) {
         composerPerch = (
           <PluginBoundary fallback={null}>
             {perchPlugin.renderComposerPerch({
@@ -1900,7 +1900,7 @@ export function AppShell({ plugins = NO_PLUGINS }: { plugins?: readonly ShellPlu
             })}
           </PluginBoundary>
         )
-      } else if (isChildWorker) {
+      } else {
         const rawSiblings = parentId ? (workersByParentSessionId.get(parentId) ?? []) : []
         const groupList = rawSiblings.some((w) => w.sessionId === sessionId)
           ? rawSiblings

@@ -1,5 +1,6 @@
 import type { AgentTurnRetryInfo } from '@harbor/contracts'
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { activityTimeline } from './activity-timeline.js'
 import {
   Badge,
@@ -824,6 +825,7 @@ export interface TurnViewProps {
   readonly onOpenWorker?: () => void
   readonly resolveWorkerAction?: (worker: string) => (() => void) | undefined
   readonly sessionId?: string
+  readonly workingHost?: HTMLElement | null
   readonly active: boolean
   readonly turn: AgentTurnModel
   readonly onContinue?: () => void
@@ -840,6 +842,7 @@ export function TurnView({
   resolveWorkerAction,
   sessionId,
   active,
+  workingHost,
   turn,
   onContinue,
   onRetryFailed,
@@ -1024,6 +1027,13 @@ export function TurnView({
     return { kind: 'response' }
   })()
 
+  const workingStatus = showBottomWorking && waitingContext ? (
+    <TurnWorkingStatus
+      key={waitingStartedAtMs ?? 'turn-start'}
+      context={waitingContext}
+      startedAtMs={waitingStartedAtMs}
+    />
+  ) : null
   const parsedPrompt = turn.userPrompt ? parseUserPromptDisplay(turn.userPrompt) : null
   const userExcerpt = parsedPrompt?.body ? extractMessageExcerpt(parsedPrompt.body) : null
 
@@ -1191,13 +1201,7 @@ export function TurnView({
 
       {activeRetry ? <RateLimitRetryBanner retry={activeRetry} /> : null}
 
-      {showBottomWorking && waitingContext ? (
-        <TurnWorkingStatus
-          key={waitingStartedAtMs ?? 'turn-start'}
-          context={waitingContext}
-          startedAtMs={waitingStartedAtMs}
-        />
-      ) : null}
+      {workingHost && workingStatus ? createPortal(workingStatus, workingHost) : workingStatus}
 
       {turn.errorMessage ? (
         <div className="hb-chat__turn-error" role="alert">
