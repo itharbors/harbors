@@ -10,7 +10,6 @@ import {
   evaluateAdapterCompatibility,
   evaluateOnlineAgentUpdates,
   HARBOR_VERSION,
-  isBuiltinAgentKind,
   isValidAdapterId,
   matchCliCompatibilityProfile,
   MAX_HARBOR_AGENT_PACKAGE_BASE64_CHARS,
@@ -23,11 +22,11 @@ import {
   type AgentKind,
   type AgentModelOptions,
   type AgentPluginDiagnostic,
+  type AgentPluginsResult,
   type PluginTransfer,
   type AgentPluginsParams,
-  type AgentPluginsResult,
-  type AgentsIndexV1,
   type IAgentAdapter,
+  type AgentsIndexV1,
   type IAgentDetector,
   type IAgentRegistry,
   type IHookBridge,
@@ -36,24 +35,19 @@ import {
   type StructuredAgentAttachOptions,
   type StructuredAgentSpawnOptions
 } from '@harbor/contracts'
-import { createAcpAdapter } from '../../acp-adapter/index.js'
-import { createAntigravityAdapter } from '../../antigravity-adapter/index.js'
-import { createClaudeAdapter } from '../../claude-adapter/index.js'
-import { createCodexAdapter } from '../../codex-adapter/index.js'
-import { createGenericPtyAdapter } from '../../generic-pty-adapter/index.js'
 import { probeCliVersion } from '../../event-normalizer/index.js'
 import { createHookBridge } from '../../hook-bridge/index.js'
 import {
   computeAgentPluginsFingerprint,
   decodeHarborAgentPackage,
-  downloadVerifiedOnlinePackage,
-  fetchVerifiedAgentsIndex,
   installHarborAgentPackageToDirectory,
   loadAgentPluginsFromDirectory,
   probeExecutableOnPath,
   readAgentLinksFile,
   resolveDefaultPluginDataRootDir,
   validateAgentPluginFolder,
+  downloadVerifiedOnlinePackage,
+  fetchVerifiedAgentsIndex,
   writeAgentLinksFileAtomic,
   type AgentPluginDriverFactories,
   type AgentPluginLoadResult,
@@ -73,8 +67,6 @@ interface RefreshableAgentRegistry extends IAgentRegistry {
   setRefreshHook?(hook: (() => Promise<void>) | undefined): void
   ensureFresh?(): Promise<void>
 }
-
-const BASELINE_ACP_ADAPTER = createAcpAdapter()
 
 function wrapDelegatedAcpSession(
   inner: IStructuredAgentSession,
@@ -101,9 +93,6 @@ function wrapDelegatedAcpSession(
 export function createRegistryBoundDrivers(registry: IAgentRegistry): AgentPluginDriverFactories {
   return {
     createAcp(manifest: AgentAdapterManifest): IAgentAdapter {
-      const resolveActiveAcp = (): IAgentAdapter =>
-        registry.getAdapter('acp') ?? BASELINE_ACP_ADAPTER
-
       return {
         kind: manifest.kind,
         supportsStructured: true,
@@ -111,7 +100,10 @@ export function createRegistryBoundDrivers(registry: IAgentRegistry): AgentPlugi
         async spawnStructured(
           options: StructuredAgentSpawnOptions
         ): Promise<Result<IStructuredAgentSession>> {
-          const activeAcp = resolveActiveAcp()
+          const activeAcp = registry.getAdapter('acp')
+          if (!activeAcp || activeAcp.manifest.driver === 'acp') {
+            return err(createHarborError('UNAVAILABLE', '请先在当前主机安装 ACP Agent 插件'))
+          }
           const delegatedOptions = {
             ...options,
             commandOverride: options.commandOverride ?? manifest.defaultCommand,
@@ -128,20 +120,24 @@ export function createRegistryBoundDrivers(registry: IAgentRegistry): AgentPlugi
         async attachStructured(
           options: StructuredAgentAttachOptions
         ): Promise<Result<IStructuredAgentSession>> {
-          const activeAcp = resolveActiveAcp()
-          const attachFn = activeAcp.attachStructured ?? BASELINE_ACP_ADAPTER.attachStructured!
+          const activeAcp = registry.getAdapter('acp')
+          if (!activeAcp || activeAcp.manifest.driver === 'acp') {
+            return err(createHarborError('UNAVAILABLE', '请先在当前主机安装 ACP Agent 插件'))
+          }
+          if (!activeAcp.attachStructured) {
+            return err(createHarborError('UNAVAILABLE', '当前 ACP Agent 插件不支持重新连接'))
+          }
           const delegatedOptions = {
             ...options,
             targetAgentKind: manifest.kind,
             targetSupportsResume: manifest.supportsResume === true
           } as StructuredAgentAttachOptions
-          const res = await attachFn(delegatedOptions)
+          const res = await activeAcp.attachStructured(delegatedOptions)
           if (!res.ok) return res
           return ok(wrapDelegatedAcpSession(res.value, manifest.kind))
         }
       }
-    },
-    createPty: (manifest: AgentAdapterManifest) => createGenericPtyAdapter(manifest)
+    }
   }
 }
 
@@ -150,20 +146,6 @@ export function createAgentRegistry(options?: AgentRegistryOptions): IAgentRegis
   const builtinBaselines = new Map<AgentKind, IAgentAdapter>()
   const generations = new Map<AgentKind, number>()
   const changeListeners = new Set<(notice: AdapterChangeNotice) => void>()
-
-  const builtins: readonly IAgentAdapter[] = [
-    createAntigravityAdapter(),
-    createCodexAdapter(),
-    createClaudeAdapter(),
-    createAcpAdapter(),
-    createGenericPtyAdapter('generic')
-  ]
-
-  for (const adapter of builtins) {
-    builtinBaselines.set(adapter.kind, adapter)
-    adapters.set(adapter.kind, adapter)
-    generations.set(adapter.kind, 1)
-  }
 
   if (options?.extraAdapters !== undefined) {
     for (const adapter of options.extraAdapters) {
@@ -995,14 +977,6 @@ export function createAgentPluginManager(options: AgentPluginManagerOptions): IA
         const matchedSource = loadedPlugin?.pluginSource ?? rejectedPlugin?.pluginSource
 
         if (!matchedDir && !(resolvedAsPath && currentLinks.includes(resolvedAsPath))) {
-          if (isBuiltinAgentKind(target)) {
-            return err(
-              createHarborError(
-                'INVALID_ARGUMENT',
-                `内置核心适配器 "${target}" 当前未安装热更覆盖版本，不可卸载内置基线`
-              )
-            )
-          }
           return err(createHarborError('NOT_FOUND', `未找到自定义 Agent 适配器 "${target}"`))
         }
 

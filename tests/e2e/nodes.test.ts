@@ -1,3 +1,4 @@
+import { installTestAgent } from '../fixtures/install-test-agent.js'
 import { mkdir, mkdtemp, rm, writeFile, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,6 +15,7 @@ async function boot(harborHome: string) {
   await mkdir(dir, { recursive: true })
   await writeTrustedSingleFilePlugin(dir, 'fixture.mjs', plugin.replace("'missing goal'",
     "userPrompt.includes('worker job')?'[image](./sample.png)':'missing goal'"))
+  await installTestAgent(harborHome, 'codex')
   const daemon = await startHarborDaemon({
     harborHome,
     wsHost: '127.0.0.1',

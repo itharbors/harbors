@@ -43,3 +43,4 @@ export {
   useTextDraft,
   type UseTextDraftOptions
 } from './internal/composer.js'
+export { useAgentUsage } from './internal/usage.js'

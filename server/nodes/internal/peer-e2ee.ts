@@ -268,8 +268,9 @@ export function createPeerHandshakeManager(deps: PeerHandshakeManagerDeps) {
       if (input.op === 'taskSync') return caps.includes('task-sync')
       if (input.op !== 'workbench') return true
       if (!caps.includes('workbench')) return false
-      if (requiredRpcCapability(input.method, input.params) === WORKBENCH_MANAGEMENT) {
-        return caps.includes(WORKBENCH_MANAGEMENT)
+      const required = requiredRpcCapability(input.method, input.params)
+      if (required === WORKBENCH_MANAGEMENT || required === 'agent-usage-v1') {
+        return caps.includes(required)
       }
       if (input.method === 'terminal.control') return caps.includes('terminal-control')
       if (input.method === 'attachment.upload' || input.method === 'attachment.read') {

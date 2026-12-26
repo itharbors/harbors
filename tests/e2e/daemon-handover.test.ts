@@ -1,3 +1,4 @@
+import { installTestAgent } from '../fixtures/install-test-agent.js'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -133,6 +134,7 @@ describe('Daemon handover via detached process-host', () => {
     await writeFile(mockScript, MOCK_ACP_SCRIPT, 'utf8')
 
     // 1. Start Daemon A with detached process-host
+    await installTestAgent(harborHome, 'antigravity')
     const daemonA = await startHarborDaemon({
       harborHome,
       wsHost: '127.0.0.1',
@@ -394,6 +396,7 @@ const timer = setInterval(() => {
       'utf8'
     )
 
+    await installTestAgent(harborHome, 'claude')
     const daemonA = await startHarborDaemon({
       harborHome,
       wsHost: '127.0.0.1',

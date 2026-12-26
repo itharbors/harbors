@@ -283,7 +283,7 @@ it('flushes dirty inline description before explicit Launch Bot and sends full p
   expect(sendTurnSpy.mock.calls[0]![1]).not.toContain(created.id)
 })
 
-it('starts a new Bot or Project session from Task Detail with task prompt pre-filled, links & marks in_progress, and renders clickable URL chips', async () => {
+it('starts a new Bot or Project session from Task Detail without prefilling the task prompt, links & marks in_progress, and renders clickable URL chips', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'manual-new-sess-ui-'))
   const db = createTaskService(join(dir, 'tasks.db'))
   const root = createRoot(document.body.appendChild(document.createElement('div')))
@@ -381,9 +381,8 @@ it('starts a new Bot or Project session from Task Detail with task prompt pre-fi
     targetType: 'project',
     targetId: 'ws_harbors',
     title: 'Extract AGame motion clips',
-    prefillPrompt: expect.stringContaining('# Extract AGame motion clips')
   })
-  expect(createSessionRequests[0].prefillPrompt).toContain('https://bytedance.my.larkoffice.com/base/VIjIbkKx8aVUHcs1')
+  expect(createSessionRequests[0]).not.toHaveProperty('prefillPrompt')
   expect(db.list()[0]).toMatchObject({
     id: created.id,
     sessionIds: ['sess_new_proj_1']
@@ -465,8 +464,8 @@ it('starts a new Bot or Project session from Task Detail with task prompt pre-fi
     targetType: 'bot',
     targetId: 'bot_agy',
     title: 'Draft 1.0 promo script',
-    prefillPrompt: expect.stringContaining('Highlight multi-host sync')
   })
+  expect(createSessionRequests[1]).not.toHaveProperty('prefillPrompt')
   const createdPromo = db.list().find((t) => t.title === 'Draft 1.0 promo script')
   expect(createdPromo).toMatchObject({
     sessionIds: ['sess_new_proj_1']

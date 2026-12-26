@@ -44,6 +44,8 @@ export interface RpcDispatcherDeps {
   readonly manageAutostart?: (
     action: import('@harbor/contracts').DaemonAutostartParams['action']
   ) => Promise<import('@harbor/contracts').DaemonAutostartResult>
+  readonly readUsage?: (params: import('@harbor/contracts').RequestParams<'agent.usage'>) =>
+    import('@harbor/contracts').RequestResults['agent.usage']
   readonly defaults?: import('@harbor/contracts').DefaultsStore
   readonly modelOptions?: (kind?: string) => Promise<AgentModelOptions[]>
   readonly manageAgentPlugins?: (

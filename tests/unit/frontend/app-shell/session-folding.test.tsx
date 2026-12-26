@@ -141,6 +141,13 @@ it('keeps Bot SessionPicker strictly limited to clean main sessions (no nested W
   )
 
   expect(document.body.textContent).toContain('Main Bot Chat')
+  const group = document.querySelector<HTMLElement>('.hb-session-picker .hb-disclosure__trigger')!
+  expect(group.getAttribute('aria-expanded')).toBe('true')
+  act(() => group.click())
+  expect(group.getAttribute('aria-expanded')).toBe('false')
+  act(() => group.click())
+  expect(group.getAttribute('aria-expanded')).toBe('true')
+  expect(document.body.textContent).toContain('Main Bot Chat')
   expect(document.querySelector('.hb-worker-children')).toBeNull()
   expect(document.querySelector('.hb-worker-completed-toggle')).toBeNull()
   expect(document.body.textContent).not.toContain('Active Worker')

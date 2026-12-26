@@ -64,7 +64,12 @@ describe('ScopeRail and clickable scope row icons', () => {
     const botBtn = rail.querySelector<HTMLButtonElement>(':is(button, v-button)[aria-label="Bots"]')!
     const wsBtn = rail.querySelector<HTMLButtonElement>(':is(button, v-button)[aria-label="Projects"]')!
     expect(botBtn.getAttribute('aria-current')).toBe('true')
+    const tip = botBtn.closest('v-popup')!
+    expect(botBtn.hasAttribute('title')).toBe(false)
+    act(() => botBtn.dispatchEvent(new FocusEvent('focus')))
+    expect(tip.open).toBe(true)
     act(() => botBtn.click())
+    expect(tip.open).toBe(false)
     expect(onSelectBot).toHaveBeenCalledTimes(1)
     act(() => wsBtn.click())
     expect(onSelectWorkspace).toHaveBeenCalledTimes(1)
@@ -167,4 +172,30 @@ describe('ScopeRail and clickable scope row icons', () => {
     expect(runWsBtn.querySelector('.hb-status-icon')?.getAttribute('data-tone')).toBe('running')
     expect(runWsBtn.querySelector('.hb-status-dot--running.hb-status-dot--pulse')).not.toBeNull()
   })
+})
+
+it('dismisses rail hints on activation, pointer exit and window blur while keeping keyboard focus support', () => {
+  vi.useFakeTimers()
+  try {
+    act(() => root.render(<ScopeRail entries={[
+      { id: 'bot', label: 'Bots', icon: 'B', active: true, select: vi.fn() }
+    ]} />))
+    const button = document.querySelector<HTMLElement>('.hb-rail-btn')!
+    const popup = button.closest('v-popup')!
+    button.dispatchEvent(new FocusEvent('focus'))
+    expect(popup.open).toBe(true)
+    button.click()
+    vi.advanceTimersByTime(500)
+    expect(popup.open).toBe(false)
+    for (const target of [button, window]) {
+      popup.dispatchEvent(new Event('pointerenter'))
+      vi.advanceTimersByTime(300)
+      expect(popup.open).toBe(true)
+      target.dispatchEvent(new Event(target === window ? 'blur' : 'pointerleave'))
+      vi.advanceTimersByTime(500)
+      expect(popup.open).toBe(false)
+    }
+  } finally {
+    vi.useRealTimers()
+  }
 })

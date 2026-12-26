@@ -93,3 +93,39 @@ it('finishes pending batches before deletion and rolls back facts on failed writ
   store.deleteSession('s')
   expect(reopen().usageSummary()).toMatchObject({ sessions: 2, turns: 2, inputTokens: 20 })
 })
+
+it('groups UTC days, counts sessions once and retains unreported turns after deletion', () => {
+  const { store } = setup()
+  store.commitAgentEvent(event(1))
+  store.commitAgentEvent({ ...event(2), timestampMs: 86400000 })
+  store.commitAgentEvent({ ...event(3, { type: 'turn.finished', outcome: 'failed', turnId: 'u' }), timestampMs: 86400001 })
+  store.upsertSession({ ...session, management: 'archived' })
+  store.deleteSession('s')
+  expect(store.readUsage({ startDay: 0, days: 1 })).toMatchObject({ sessions: 1, rows: [
+    { day: 0, agentKind: 'codex', turns: 1, input: 10, output: 5, cache: 3, unknown: 0 }
+  ] })
+  expect(store.readUsage({ startDay: 1, days: 1 })).toMatchObject({ sessions: 0, rows: [
+    { day: 1, agentKind: 'codex', turns: 2, input: 10, output: 5, cache: 3, unknown: 1 }
+  ] })
+  expect(store.readUsage({ startDay: 0, days: 2, agentKind: 'codex' }).sessions).toBe(1)
+  expect(store.readUsage({ startDay: 0, days: 2, agentKind: 'claude' })).toMatchObject({ sessions: 0, rows: [] })
+})
+
+it.each([
+  ['New York spring', '2026-03-08', 5, 4, 23],
+  ['New York fall', '2026-11-01', 4, 5, 25],
+  ['Kathmandu', '2026-05-10', -5.75, -5.75, 24]
+] as const)('uses viewer midnight boundaries without losing or double-counting turns in %s', (_, date, first, next, hours) => {
+  const { store } = setup()
+  const midnight = Date.parse(date + 'T00:00:00Z')
+  const day = 86400000
+  const a = midnight + first * 3600000
+  const b = midnight + day + next * 3600000
+  expect(b-a).toBe(hours*3600000)
+  const times = [a - 1, a, b - 1, b, b + day]
+  times.forEach((timestampMs, i) => store.commitAgentEvent({ ...event(i + 1), timestampMs }))
+  store.upsertSession({ ...session, sessionId: 'boundary', createdAtMs: a })
+  const usage = store.readUsage({ startDay: midnight/day, days: 2, dayStartsMs: [a, b, b+day] })
+  expect(usage.sessions).toBe(1)
+  expect(usage.rows.map(row => [row.day, row.turns])).toEqual([[midnight/day, 2], [midnight/day+1, 1]])
+})

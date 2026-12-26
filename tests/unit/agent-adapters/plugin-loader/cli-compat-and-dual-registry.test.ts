@@ -1,3 +1,6 @@
+import { createAntigravityAdapter } from '../../../../agent-adapters/antigravity-adapter/index.js'
+import { createClaudeAdapter } from '../../../../agent-adapters/claude-adapter/index.js'
+import { createCodexAdapter } from '../../../../agent-adapters/codex-adapter/index.js'
 import { existsSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -129,17 +132,13 @@ describe('Module 1: Independent plugin versions, online index retries, & cliComp
     expect(broken.ok).toBe(false)
     expect(broken.errors.some((e: string) => e.includes('claude-adapter/adapter.json'))).toBe(true)
 
-    // Verify real repository built-in adapters expose their own adapter.json 0.1.0 version
-    const registry = createAgentRegistry()
-    for (const kind of BUILTIN_AGENT_KINDS) {
-      expect(registry.getAdapter(kind)?.manifest.version).toBe('0.1.0')
-    }
+    expect(createAgentRegistry().listKinds()).toEqual([])
     const offlineVersions = await readOfflineLocalVersions(
       path.join(syntheticRoot, 'empty-agents'),
       path.join(syntheticRoot, 'missing-links.json')
     )
     for (const kind of BUILTIN_AGENT_KINDS) {
-      expect(offlineVersions.get(kind)).toBe('0.1.0')
+      expect(offlineVersions.has(kind)).toBe(false)
     }
   })
 
@@ -244,7 +243,7 @@ process.stdout.write(${JSON.stringify(`codex-cli ${ver}\n`)});
     process.env.PATH = `${binDir}${path.delimiter}${origPath ?? ''}`
     try {
       clearCliVersionCache()
-      const catalog = await createAgentRegistry().catalog()
+      const catalog = await createAgentRegistry({ extraAdapters: [createCodexAdapter(), createClaudeAdapter(), createAntigravityAdapter()] }).catalog()
       const codexEntry = catalog.find((c) => c.kind === 'codex')!
       const claudeEntry = catalog.find((c) => c.kind === 'claude')!
       const agyEntry = catalog.find((c) => c.kind === 'antigravity')!

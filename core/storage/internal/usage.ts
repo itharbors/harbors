@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { isSessionAgentEvent, type AgentEventEnvelope } from '@harbor/contracts'
+import { isSessionAgentEvent, type RequestParams, type RequestResults, type AgentEventEnvelope } from '@harbor/contracts'
 import { MAX_HISTORY_BYTES } from './history-page.js'
 
 type Transaction = (write: () => void) => void
@@ -21,6 +21,8 @@ export function createUsage(db: DatabaseSync, transaction: Transaction) {
       input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
       PRIMARY KEY(session_id, seq)
     ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS usage_finished ON usage_turns(finished_at_ms);
+    CREATE INDEX IF NOT EXISTS usage_created ON usage_sessions(created_at_ms);
     INSERT OR IGNORE INTO usage_sessions
       (session_id, workspace_id, bot_id, session_kind, created_at_ms, agent_kind)
       SELECT session_id, workspace_id, bot_id, session_kind, created_at_ms,
@@ -108,7 +110,33 @@ export function createUsage(db: DatabaseSync, transaction: Transaction) {
     count(*) FILTER (WHERE input_tokens IS NULL OR output_tokens IS NULL) AS unknownTurns,
     sum(input_tokens) AS inputTokens, sum(output_tokens) AS outputTokens,
     sum(cache_read_tokens) AS cacheReadTokens FROM usage_turns`)
+  const dayMs = 86_400_000
+  // Consecutive midnights may be 23 or 25 hours apart. Use the viewer's
+  // half-open ranges for both local and remote hosts, never the daemon TZ.
+  const daily = db.prepare(`WITH dates AS (
+    SELECT key + ? AS day, value AS first, lead(value) OVER (ORDER BY key) AS last FROM json_each(?)
+  ) SELECT day,
+    agent_kind AS agentKind, count(*) AS turns, sum(input_tokens) AS input,
+    sum(output_tokens) AS output, sum(cache_read_tokens) AS cache,
+    count(*) FILTER (WHERE input_tokens IS NULL OR output_tokens IS NULL) AS unknown
+    FROM dates JOIN usage_turns ON finished_at_ms >= first AND finished_at_ms < last
+      AND (? IS NULL OR agent_kind = ?)
+    GROUP BY day, agent_kind ORDER BY day, agent_kind`)
+  const created = db.prepare('SELECT count(*) AS n FROM usage_sessions WHERE created_at_ms >= ? AND created_at_ms < ?')
+  const active = db.prepare(`SELECT count(DISTINCT session_id) AS n FROM usage_turns
+    WHERE finished_at_ms >= ? AND finished_at_ms < ? AND agent_kind = ?`)
   return {
+    read({ startDay, days, dayStartsMs, agentKind }: RequestParams<'agent.usage'>): RequestResults['agent.usage'] {
+      const bounds = dayStartsMs ?? Array.from({ length: days + 1 }, (_, i) => (startDay + i) * dayMs)
+      const start = bounds[0]!
+      const end = bounds[days]!
+      const count = agentKind ? active.get(start, end, agentKind) : created.get(start, end)
+      const rows = daily.all(startDay, JSON.stringify(bounds), agentKind ?? null, agentKind ?? null)
+      return {
+        sessions: Number(count!.n), backfilling: pending.size > 0, deferredSessions: failed.size,
+        rows: rows as unknown as RequestResults['agent.usage']['rows']
+      }
+    },
     summary() {
       const row = totals.get()!
       return {

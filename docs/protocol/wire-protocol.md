@@ -329,6 +329,7 @@ daemon 首次打开已有数据库时新增 `chat_attachments` 表及 `sessions.
 | 调用 | 输入与返回 | [访问策略](../../contracts/wire/internal/policies.ts) |
 | --- | --- | --- |
 | `agent.hook` | `{ sessionId, agentKind, hookName, payload? }` 交给监督器处理，缺少前三项任一项返回 `INVALID_ARGUMENT` | 仅本机 |
+| `agent.usage` | 需协商 `agent-usage-v1`。只读请求 `{startDay, days, dayStartsMs?, agentKind?}`，纪元日为日期编号，含首日，最多 366 天。默认 UTC；指定时区时传入查看端逐日本地零点的毫秒时间戳，含末日次日零点，共 days + 1 个有序边界，左闭右开。返回 `{sessions, rows, backfilling, deferredSessions}`。每行按日及 Agent 聚合 `day, agentKind, turns, input, output, cache, unknown`，未报告的用量为 null。主机按创建日期计会话，指定 Agent 时按回合结束日期计活跃会话。 | 个人工作台 |
 | `agent.quota` | `{ agentKind?, refresh? }` → `{ quotas }`，未提供查询能力时为空数组。增量更新见[事件说明](agent-event-schema.md) | 个人工作台 |
 | `evolution.status` | `{ bot }` → Bot 演进状态快照 | 个人工作台 |
 | `evolution.dismiss` | `{ bot, text, signature? }` → 忽略候选后的状态快照 | 个人工作台 |

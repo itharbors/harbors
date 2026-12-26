@@ -1,3 +1,5 @@
+import { createClaudeAdapter } from '../../../../agent-adapters/claude-adapter/index.js'
+import { createCodexAdapter } from '../../../../agent-adapters/codex-adapter/index.js'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -74,7 +76,7 @@ export default {
     await writeFile(path.join(dir, 'ignored.test.mjs'), 'throw new Error("should be ignored")', 'utf8')
 
     const registry = createAgentRegistry()
-    expect(registry.listKinds().slice(0, 2)).toEqual(['antigravity', 'codex'])
+    expect(registry.listKinds()).toEqual([])
 
     const result = await loadAgentPluginsIntoRegistry(registry, dir, {
       importModule: nativeEsmImport
@@ -143,7 +145,7 @@ it('loads model capabilities from external adapters and isolates broken catalogs
       }
     }
   `)
-  const registry = createAgentRegistry()
+  const registry = createAgentRegistry({ extraAdapters: [createCodexAdapter(), createClaudeAdapter()] })
   const codex = registry.getAdapter('codex')!
   registry.register({ ...codex, listModels: async () => { throw Error('offline') } })
   expect(
@@ -165,7 +167,7 @@ it('loads model capabilities from external adapters and isolates broken catalogs
 })
 
 it('bounds slow model catalogs and skips unrelated adapters on save', async () => {
-  const registry = createAgentRegistry()
+  const registry = createAgentRegistry({ extraAdapters: [createCodexAdapter(), createClaudeAdapter()] })
   const listModels = vi.fn(() => new Promise<[]>(() => {}))
   registry.register({ ...registry.getAdapter('codex')!, listModels })
   expect(await readModelOptions(registry, 'claude')).toEqual([

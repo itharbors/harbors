@@ -109,27 +109,9 @@ function SessionChat({
 }: AgentChatPaneProps) {
   const t = useT()
   const agentSession = useAgentsStore((s) => (sessionId ? s.bySession[sessionId] : undefined))
-  const prefillStatus: AgentStatus = record?.capabilities
-    ? record.status
-    : (agentSession?.status ?? record?.status ?? 'idle')
-  const prefillTurnsCount = agentSession?.turns.length ?? 0
-  const allowTaskPrefill =
-    Boolean(sessionId) &&
-    prefillStatus === 'dormant' &&
-    agentSession?.status !== 'running' &&
-    !record?.externalSessionId &&
-    !record?.resumable &&
-    prefillTurnsCount === 0
-  const invalidateTaskPrefill =
-    Boolean(sessionId) &&
-    (prefillTurnsCount > 0 ||
-      Boolean(record?.externalSessionId) ||
-      Boolean(record?.resumable) ||
-      prefillStatus === 'running' ||
-      agentSession?.status === 'running')
+  // Ignore old task prefills and retire matching legacy drafts on first open.
   const { text: draft, change: setDraft, sent } = useTextDraft(sessionId, visible, {
-    allowTaskPrefill,
-    invalidateTaskPrefill
+    invalidateTaskPrefill: true
   })
   const [quotes, setQuotes] = useState<readonly ChatQuoteItem[]>([])
   const [focusSignal, setFocusSignal] = useState(0)
@@ -835,20 +817,9 @@ function SessionChat({
                             role="group"
                             aria-label={t('chat.startersAria')}
                           >
-                            {starterPromptKeys.map((promptKey) => {
-                              const prompt = t(promptKey)
-                              return (
-                                <v-button
-                                  key={promptKey}
-                                  type="button"
-                                  className="hb-chat__starter-pill"
-                                  disabled={busy || !canSend}
-                                  onClick={() => void submitPrompt(prompt)}
-                                >
-                                  {prompt}
-                                </v-button>
-                              )
-                            })}
+                            {starterPromptKeys.map((key) => (
+                              <span key={key} className="hb-chat__starter-example">{t(key)}</span>
+                            ))}
                             {onImportExternal ? (
                               <v-button className="hb-btn hb-btn--ghost hb-btn--sm" size="sm" onClick={onImportExternal}>
                                 {t('sidebar.importExternal')}

@@ -861,6 +861,7 @@ v-button[aria-disabled] { cursor: not-allowed; }
 /* Explorer rows indent their contents only. Repeating the last level caps deep trees. */
 :root {
   --tree-height: 32px;
+  --tree-two-line-height: 52px;
   --tree-gap: 2px;
   --tree-pad: 8px;
   --tree-slot: 16px;
@@ -870,5 +871,5 @@ v-button[aria-disabled] { cursor: not-allowed; }
   --tree-level-3: calc(var(--tree-level-2) + var(--tree-step));
 }
 @media (pointer: coarse), (max-width: 960px) {
-  :root { --tree-height: 38px; }
+  :root { --tree-height: 38px; --tree-two-line-height: 60px; }
 }

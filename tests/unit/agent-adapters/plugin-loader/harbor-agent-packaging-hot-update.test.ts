@@ -132,7 +132,7 @@ describe('ADR-0023: .harbor-agent packaging, zero-cache <sha256>.mjs hot update,
     expect(installed.ok && installed.value.installedPluginId).toBe(entry.id)
   })
 
-  it('packs all 5 built-in engines into unsigned .harbor-agent bundles, hot-overrides baseline, and restores baseline on uninstall', async () => {
+  it('packs all 5 official plugins, installs Codex and leaves no adapter after uninstall', async () => {
     const root = await makeTempDir('hb-pack-builtins-')
     const outDir = path.join(root, 'dist-plugins')
     const agentsDir = path.join(root, 'config', 'agents')
@@ -163,7 +163,7 @@ describe('ADR-0023: .harbor-agent packaging, zero-cache <sha256>.mjs hot update,
     expect(MAX_HARBOR_AGENT_PACKAGE_BASE64_CHARS).toBeLessThan(4 * 1024 * 1024)
 
     const registry = createAgentRegistry()
-    const baselineCodexVersion = registry.getAdapter('codex')!.manifest.version!
+    expect(registry.listKinds()).toEqual([])
     const manager = createAgentPluginManager({
       registry,
       agentsDir,
@@ -180,10 +180,9 @@ describe('ADR-0023: .harbor-agent packaging, zero-cache <sha256>.mjs hot update,
     const codexCatalog = installed.value.catalog.find((c) => c.kind === 'codex')!
     expect(codexCatalog).toMatchObject({
       kind: 'codex',
-      source: 'builtin',
+      source: 'plugin',
       version: '0.9.0',
-      builtinVersion: baselineCodexVersion,
-      hasOverride: true
+      pluginSource: 'managed'
     })
 
     // Verify staged content-hashed <bundleSha256>.mjs on disk
@@ -192,17 +191,12 @@ describe('ADR-0023: .harbor-agent packaging, zero-cache <sha256>.mjs hot update,
     expect(mjsFiles).toHaveLength(1)
     expect(mjsFiles[0]).toMatch(/^[a-f0-9]{64}\.mjs$/)
 
-    // Restoring built-in removes override folder and immediately restores compile-time baseline
+    // Uninstall removes the only copy of this plugin
     const restored = await manager.uninstall('codex', true)
     expect(restored.ok).toBe(true)
     if (!restored.ok) return
     expect(existsSync(path.join(agentsDir, 'codex'))).toBe(false)
-    expect(restored.value.catalog.find((c) => c.kind === 'codex')).toMatchObject({
-      kind: 'codex',
-      source: 'builtin',
-      version: baselineCodexVersion,
-      hasOverride: false
-    })
+    expect(restored.value.catalog.find(c => c.kind === 'codex')).toBeUndefined()
   })
 
   it('persists ctx.dataDir across rapid zero-cache hot updates and normal uninstall, and deletes it only with purgeData=true', async () => {
@@ -315,6 +309,9 @@ describe('ADR-0023: .harbor-agent packaging, zero-cache <sha256>.mjs hot update,
     const res3 = await manager.installPackage(pkgV2.value.bytes.toString('base64'), true)
     expect(res3.ok).toBe(true)
     expect(await readFile(path.join(pluginDataDir, 'counter.txt'), 'utf8')).toBe('3')
+
+    const sameVersion = await manager.installPackage(pkgV2.value.bytes.toString('base64'), true)
+    expect(sameVersion).toMatchObject({ ok: true, value: { installedPluginId: 'stateful-agent' } })
 
     // Uninstall with purgeData=true deletes dataDir!
     const purged = await manager.uninstall('stateful-agent', true, { purgeData: true })
@@ -505,7 +502,7 @@ describe('ADR-0023: .harbor-agent packaging, zero-cache <sha256>.mjs hot update,
       })
       expect(checkCli.exitCode).toBe(0)
       expect(checkCli.data).toMatchObject({
-        updates: [expect.objectContaining({ id: 'generic', remoteVersion: '0.5.0', status: 'update_available' })]
+        updates: [expect.objectContaining({ id: 'generic', remoteVersion: '0.5.0', status: 'available_install' })]
       })
 
       const updateCli = await runAgentCommand({
@@ -518,7 +515,7 @@ describe('ADR-0023: .harbor-agent packaging, zero-cache <sha256>.mjs hot update,
       expect(updateCli.exitCode).toBe(0)
       expect(existsSync(path.join(harborHome, 'config', 'agents', 'generic', 'adapter.json'))).toBe(true)
 
-      // Uninstall with --purge restores baseline offline
+      // Uninstall with --purge removes the installed package
       const uninstallCli = await runAgentCommand({
         subcommand: 'uninstall',
         positionals: ['generic'],

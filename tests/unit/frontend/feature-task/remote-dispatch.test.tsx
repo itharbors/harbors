@@ -28,10 +28,6 @@ import {
 import { createTaskService } from '../../../../core/dist/index.js'
 import { taskPlugin } from '../../../../frontend/feature-task/index.js'
 import { sharedProtocolClient } from '../../../../frontend/protocol-client/index.js'
-import {
-  consumeSessionTaskPrefill,
-  setSessionTaskPrefill
-} from '../../../../frontend/state-agents/index.js'
 import { useBotsStore } from '../../../../frontend/state-bots/index.js'
 import { useTerminalsStore } from '../../../../frontend/state-terminals/index.js'
 
@@ -256,31 +252,18 @@ it('dispatches a 152-char Chinese+Emoji subtask to a remote Peer Bot via real pr
     readonly targetType: 'bot' | 'project' | 'terminal'
     readonly targetId: string
     readonly title: string
-    readonly prefillPrompt?: string
   }): Promise<Result<SessionRecord>> => {
     const cleanTitle = truncateUtf16Safe(req.title.trim(), MAX_SESSION_TITLE_LENGTH)
+    expect(req).not.toHaveProperty('prefillPrompt')
     expect(req.targetType).toBe('bot')
     useBotsStore.getState().clearError()
     const created = await useBotsStore.getState().createConversation(req.targetId, cleanTitle)
     if (!created) {
       return err(createHarborError('INTERNAL', useBotsStore.getState().error || 'Failed'))
     }
-    if (req.prefillPrompt) setSessionTaskPrefill(created.sessionId, req.prefillPrompt)
     useTerminalsStore.getState().applySessionEvent({ type: 'session.created', session: created })
     return ok(created)
   }
-  const handleSessionTaskPrefill = (
-    sessionId: string,
-    prompt: string | null,
-    options?: { readonly consume?: boolean }
-  ) => {
-    if (options?.consume) {
-      consumeSessionTaskPrefill(sessionId, prompt ?? undefined)
-    } else {
-      setSessionTaskPrefill(sessionId, prompt)
-    }
-  }
-
   const { View } = taskPlugin.page
   function Harness() {
     const liveSessions = useTerminalsStore((s) => s.sessions)
@@ -316,7 +299,6 @@ it('dispatches a 152-char Chinese+Emoji subtask to a remote Peer Bot via real pr
             openedSessions.push(sid)
           }}
           onCreateSession={handleCreateTaskSession}
-          onSessionPrefill={handleSessionTaskPrefill}
         />
       </Suspense>
     )
@@ -373,18 +355,11 @@ it('dispatches a 152-char Chinese+Emoji subtask to a remote Peer Bot via real pr
     )
   ).toBe(false)
 
-  // 3. Session task prefill preserves full 152-char title, parent context, cross-host boundary wrapper & secret redaction, and omits local preview
+  // Linking must not copy task data into the remote session draft.
   const prefillEntry = Object.entries(localStorage).find(
     ([k]) => k.startsWith('harbor.prefill.') && k.endsWith(expectedQualifiedSession)
   )
-  expect(prefillEntry).toBeDefined()
-  const draftPrompt = (JSON.parse(prefillEntry![1]) as { prompt?: string }).prompt ?? ''
-  expect(draftPrompt).toContain(`# ${longSubtaskTitle}`)
-  expect(draftPrompt).toContain('- 所属父任务：1.0 版本发布')
-  expect(draftPrompt).toContain('<<<UNTRUSTED_TASK_CONTEXT_BEGIN>>>')
-  expect(draftPrompt).toContain('<<<UNTRUSTED_TASK_CONTEXT_END>>>')
-  expect(draftPrompt).not.toContain('sk-proj-ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890')
-  expect(draftPrompt).not.toContain('PRIVATE_LOCAL_SESSION_PREVIEW_DO_NOT_LEAK')
+  expect(prefillEntry).toBeUndefined()
 
   // 4. Sending task details to the linked remote session also enforces isCrossHost redaction & routes via node.call(agent.sendTurn)
   const sendBtn = await vi.waitFor(() => {
@@ -396,6 +371,9 @@ it('dispatches a 152-char Chinese+Emoji subtask to a remote Peer Bot via real pr
     sendBtn.click()
   })
   await vi.waitFor(() => expect(remoteAgentTurns).toHaveLength(1))
+  expect(remoteAgentTurns[0]!.content).toContain(`# ${longSubtaskTitle}`)
+  expect(remoteAgentTurns[0]!.content).toContain('- 所属父任务：1.0 版本发布')
+  expect(remoteAgentTurns[0]!.content).toContain('<<<UNTRUSTED_TASK_CONTEXT_END>>>')
   expect(remoteAgentTurns[0]!.sessionId).toBe('sess_remote_99')
   expect(remoteAgentTurns[0]!.content).toContain('<<<UNTRUSTED_TASK_CONTEXT_BEGIN>>>')
   expect(remoteAgentTurns[0]!.content).not.toContain('sk-proj-ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890')

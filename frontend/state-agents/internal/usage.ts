@@ -1,0 +1,52 @@
+import type { RequestResults } from '@harbor/contracts'
+import { useEffect, useRef, useState } from 'react'
+import { sharedProtocolClient as client } from '../../protocol-client/index.js'
+
+type Usage = RequestResults['agent.usage']
+type Snapshot = { key: string; data?: Usage; error?: string }
+
+export function useAgentUsage(host: string, startDay: number, days: number, dayStartsMs: number[] | undefined, agentKind?: string) {
+  const key = JSON.stringify([host, startDay, days, dayStartsMs, agentKind])
+  const [snapshot, setSnapshot] = useState<Snapshot>()
+  const seqRef = useRef(0)
+  const mountedRef = useRef(false)
+  const targetRef = useRef(key)
+  targetRef.current = key
+  useEffect(() => {
+    mountedRef.current = true
+    let timer: number | undefined
+    let controller: AbortController | undefined
+    function load() {
+      window.clearTimeout(timer)
+      const seq = ++seqRef.current
+      controller?.abort()
+      controller = new AbortController()
+      const valid = () => mountedRef.current && targetRef.current === key && seqRef.current === seq
+      const params = { startDay, days, dayStartsMs, ...(agentKind ? { agentKind } : {}) }
+      const options = { signal: controller.signal }
+      const request = host
+        ? client.callHost<Usage>(host, 'agent.usage', params, undefined, options)
+        : client.request('agent.usage', params, options)
+      void request.then(result => {
+        if (!valid()) return
+        if (!result.ok || !Array.isArray(result.value.rows) || !Number.isSafeInteger(result.value.sessions)) {
+          setSnapshot({ key, error: result.ok ? 'INVALID_RESPONSE' : result.error.code })
+          return
+        }
+        setSnapshot({ key, data: result.value })
+        timer = window.setTimeout(load, result.value.backfilling ? 1500 : 60000)
+      }).catch(() => { if (valid()) setSnapshot({ key, error: 'UNAVAILABLE' }) })
+    }
+    const unsubscribe = client.onConnectionState(() => { setSnapshot(undefined); load() })
+    window.addEventListener('focus', load)
+    return () => {
+      mountedRef.current = false
+      seqRef.current++
+      unsubscribe()
+      window.removeEventListener('focus', load)
+      controller?.abort()
+      window.clearTimeout(timer)
+    }
+  }, [key, host, startDay, days, dayStartsMs, agentKind])
+  return snapshot?.key === key ? snapshot : undefined
+}

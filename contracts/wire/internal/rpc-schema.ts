@@ -11,6 +11,7 @@ export const CLIENT_CAPABILITIES = [
   WORKBENCH_MANAGEMENT,
   'binary-frames',
   'agent-events-v1',
+  'agent-usage-v1',
   'fenced-write',
   'chat-attachments'
 ] as const
@@ -22,6 +23,7 @@ export const SERVER_CAPABILITIES = CLIENT_CAPABILITIES
 export const NODE_CAPABILITIES = [
   WORKBENCH_MANAGEMENT,
   'workbench',
+  'agent-usage-v1',
   'terminal-control',
   'chat-attachments',
   'task-sync'
@@ -135,6 +137,7 @@ export const RPC_METHOD = {
   AGENT_CATALOG: 'agent.catalog',
   AGENT_PLUGINS: 'agent.plugins',
   AGENT_COMMANDS: 'agent.commands',
+  AGENT_USAGE: 'agent.usage',
   AGENT_QUOTA: 'agent.quota',
   WORKER_SET_KEEP_ALIVE: 'worker.setKeepAlive',
   WORKER_RESOLVE: 'worker.resolve',
@@ -194,6 +197,7 @@ export function requiredRpcCapability(method: string, params?: unknown): ClientC
     return WORKBENCH_MANAGEMENT
   }
   if (method === RPC_METHOD.TERMINAL_ATTACH) return 'binary-frames'
+  if (method === RPC_METHOD.AGENT_USAGE) return 'agent-usage-v1'
   if (method === RPC_METHOD.AGENT_SUBSCRIBE) return 'agent-events-v1'
   if (method === 'attachment.upload' || method === 'attachment.read') return 'chat-attachments'
   return undefined

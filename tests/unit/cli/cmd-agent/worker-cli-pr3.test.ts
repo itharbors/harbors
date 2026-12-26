@@ -1,3 +1,4 @@
+import { installTestAgent } from '../../../fixtures/install-test-agent.js'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -113,6 +114,7 @@ process.stdin.on('end', () => {
       process.env.PATH = prevPath
     })
 
+    await installTestAgent(harborHome, 'codex')
     const daemon = await startHarborDaemon({
       harborHome,
       wsHost: '127.0.0.1',

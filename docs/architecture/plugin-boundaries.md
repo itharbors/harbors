@@ -37,4 +37,4 @@
 
 ## Agent 插件在线发布与免重启热更
 
-内置 5 大引擎与外部 Agent 适配器统一使用 `.harbor-agent` 单文件包格式与记录文件 SHA-256 的索引 `agents-index.json` 实现按需免重启热更（严禁默认后台外联自检），详见 [ADR-0023](../adr/ADR-0023-agent-plugin-packaging-and-hot-update.md) 与 [动态 Agent 插件系统规范](../guides/contributing/agent-plugin-system.md)。插件不得接管宿主连接、注册额外 RPC、触碰宿主 SQLite 或绕过官方公钥环签名校验。修改共享 Adapter API 时必须验证已安装旧插件与新宿主的双向版本门禁兼容。
+官方 5 个引擎与外部 Agent 适配器统一使用 `.harbor-agent` 单文件包格式与记录文件 SHA-256 的索引 `agents-index.json` 实现按需免重启热更（严禁默认后台外联自检），详见 [ADR-0023](../adr/ADR-0023-agent-plugin-packaging-and-hot-update.md) 与 [动态 Agent 插件系统规范](../guides/contributing/agent-plugin-system.md)。插件不得接管宿主连接、注册额外 RPC、触碰宿主 SQLite 或绕过官方公钥环签名校验。修改共享 Adapter API 时必须验证已安装旧插件与新宿主的双向版本门禁兼容。

@@ -76,7 +76,9 @@ pnpm start
    ```bash
    harbor ws create my-feature --repo /path/to/repo
    ```
-2. **Start a chat or persistent terminal**: click **New Chat** (lazy-starts on first message, or resumes an existing local CLI session) and switch seamlessly to a persistent PTY terminal in the same workspace.
+2. Install the Agent plugin on the target host from **Agents → +** before starting a chat. Hosts ship without plugins. Before upgrading, install the plugins used by existing Bots and sessions.
+
+   **Start a chat or persistent terminal**: click **New Chat** (lazy-starts on first message, or resumes an existing local CLI session) and switch seamlessly to a persistent PTY terminal in the same workspace.
 3. **Or drive everything from the CLI**:
    ```bash
    harbor session start --project my-feature --kind codex --prompt "Inspect build scripts and run tests" --wait

@@ -1326,6 +1326,7 @@ export async function startHarborDaemon(
       }
     },
     defaults: storage.defaults,
+    readUsage: storage.readUsage,
     modelOptions: kind => readModelOptions(agentRegistry, kind),
     manageAgentPlugins: async (params, canManageLocal) => {
       const action = params.action ?? 'list'

@@ -1,3 +1,4 @@
+import { createCodexAdapter } from '../../agent-adapters/codex-adapter/index.js'
 import { execFileSync } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -29,7 +30,7 @@ function fixture(securityAudit?: ReturnType<typeof createSecurityAuditLogger>) {
   const storage = createSqliteStorage(':memory:')
   const ptyRuntime = createPtyRuntime()
   const sessionService = createSessionService({ storage, eventBus, ptyRuntime })
-  const agentRegistry = createAgentRegistry()
+  const agentRegistry = createAgentRegistry({ extraAdapters: [createCodexAdapter()] })
   let emit!: (event: AgentEvent) => void
   let release!: () => void
   const submitted = new Promise<void>(resolve => { release = resolve })

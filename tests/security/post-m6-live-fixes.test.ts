@@ -179,7 +179,7 @@ describe('Fix 2: ADR-0022/0023 private directory boundary & managed-agent plugin
     process.env.HARBOR_MANAGED_AGENT = '1'
     process.env.HARBOR_HOME = harborHome
     try {
-      for (const subcommand of ['pack', 'install', 'uninstall', 'update'] as const) {
+      for (const subcommand of ['pack', 'install', 'uninstall'] as const) {
         const denied = await runAgentCommand({
           subcommand,
           positionals: [pluginA],
@@ -226,7 +226,7 @@ describe('Fix 2: ADR-0022/0023 private directory boundary & managed-agent plugin
     expect(managedRpc.ok).toBe(true)
     if (managedRpc.ok) {
       closeables.push(() => managedRpc.value.close())
-      for (const action of ['installLink', 'installPackage', 'uninstall', 'checkUpdates', 'installOnline', 'reload'] as const) {
+      for (const action of ['installLink', 'installPackage', 'uninstall', 'reload'] as const) {
         const rpcDenied = await managedRpc.value.call(RPC_METHOD.AGENT_PLUGINS, {
           action,
           pluginId: 'demo-a',

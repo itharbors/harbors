@@ -372,7 +372,7 @@ export function useTextDraft(id: string | null, visible: boolean, options?: UseT
   }, [dKey, pKey, visible])
 
   useLayoutEffect(() => {
-    if (id && options?.invalidateTaskPrefill) {
+    if (id && options?.invalidateTaskPrefill && prefillRef.current?.prompt) {
       consumeSessionTaskPrefill(id)
     }
   }, [id, options?.invalidateTaskPrefill])

@@ -764,7 +764,6 @@ export async function runAgentPluginSubcommand(
     }
     const purgeData = Boolean(input.flags.purge)
     const harborHome = resolveHarborHomePath(input.harborHome)
-    const isBuiltin = isBuiltinAgentKind(targetId)
 
     const clientRes = await connectRpcClient({ harborHome, autoStart: false })
     if (clientRes.ok) {
@@ -780,20 +779,18 @@ export async function runAgentPluginSubcommand(
           data: {
             id: targetId,
             removed: true,
-            restoredBuiltin: isBuiltin,
+            restoredBuiltin: false,
             purgedData: purgeData,
             hotReloaded: true
           },
-          text: isBuiltin
-            ? `Restored built-in Agent Adapter "${targetId}" to baseline (hot-reloaded in running daemon)${purgeData ? ' [dataDir purged]' : ''}`
-            : `Uninstalled Agent Adapter "${targetId}" (hot-unloaded from running daemon)${purgeData ? ' [dataDir purged]' : ''}`
+          text: `Uninstalled Agent Adapter "${targetId}" (hot-unloaded from running daemon)${purgeData ? ' [dataDir purged]' : ''}`
         }
       } finally {
         await clientRes.value.close()
       }
     }
 
-    // Offline uninstall / built-in restore fallback
+    // Offline uninstall
     const agentsDir = path.join(harborHome, 'config', 'agents')
     const linksFilePath = path.join(harborHome, 'config', 'agent-links.json')
     const dataRootDir = path.join(harborHome, 'data', 'plugins')
@@ -849,7 +846,7 @@ export async function runAgentPluginSubcommand(
         data: {
           id: resolvedId ?? targetId,
           removed: true,
-          restoredBuiltin: isBuiltin,
+          restoredBuiltin: false,
           purgedData: purgeData,
           mode: 'linked',
           hotReloaded: false
@@ -871,25 +868,13 @@ export async function runAgentPluginSubcommand(
           data: {
             id: targetId,
             removed: true,
-            restoredBuiltin: isBuiltin,
+            restoredBuiltin: false,
             purgedData: purgeData,
             mode: 'managed',
             hotReloaded: false
           },
-          text: isBuiltin
-            ? `Removed hot-update override for built-in "${targetId}" (will use built-in baseline)${purgeData ? ' [dataDir purged]' : ''}`
-            : `Removed managed Agent Adapter "${targetId}" from ${managedTarget}${purgeData ? ' [dataDir purged]' : ''}`
+          text: `Removed managed Agent Adapter "${targetId}" from ${managedTarget}${purgeData ? ' [dataDir purged]' : ''}`
         }
-      }
-    }
-
-    if (isBuiltin) {
-      return {
-        exitCode: 1,
-        error: createHarborError(
-          'INVALID_ARGUMENT',
-          `内置核心适配器 "${targetId}" 当前未安装热更覆盖版本，不可卸载内置基线`
-        )
       }
     }
 

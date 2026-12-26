@@ -52,7 +52,7 @@ export function ResourceRow({ name, expanded, toggle, row, children, readOnly }:
       label={t(expanded ? 'tools.collapse' : 'tools.expand') + ' · ' + name}
       bodyClassName="hb-explorer-children"
       header={trigger => <>
-        <div className="hb-resource__head hb-tree-row">{trigger}{row}</div>
+        <div className="hb-resource__head hb-tree-row hb-tree-row--two-line">{trigger}{row}</div>
         {readOnly && <small className="hb-sidebar__item-sub" title={t('nodes.readonlyHint')}>{t('nodes.readonlyBadge')}</small>}
       </>}>
       {children}

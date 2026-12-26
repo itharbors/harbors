@@ -219,7 +219,10 @@ describe('Agents page, quota windows and rail entry', () => {
   it('shows catalog entries without quota and avoids local data on an offline peer', async () => {
     const load = vi.spyOn(useAgentsStore.getState(), 'loadQuotas').mockResolvedValue(undefined)
     vi.spyOn(useAgentsStore.getState(), 'loadPlugins').mockResolvedValue(undefined)
-    vi.spyOn(sharedProtocolClient, 'call').mockResolvedValue(ok({ rows: [] }))
+    const usage = vi.spyOn(sharedProtocolClient, 'call').mockImplementation(async method => method === 'agent.usage'
+      ? ok({ sessions: 17, deferredSessions: 0, backfilling: false, rows: [{
+          agentKind: 'local-cli', day: Math.floor(Date.now() / 86400000), input: 210, output: 11, cache: 90, unknown: 0, turns: 2
+        }] }) : ok({ rows: [] }))
     useAgentsStore.setState({ catalog: [{
       kind: 'local-cli', displayName: 'Local CLI', description: 'On this host', defaultCommand: 'local',
       source: 'builtin', installed: true, supportsStructured: true, supportsPty: false, resolvedBinaryPath: null
@@ -240,7 +243,14 @@ describe('Agents page, quota windows and rail entry', () => {
     const names = document.querySelectorAll<HTMLElement>('.hb-agent-host__name')
     await act(async () => names[0]!.click())
     expect(document.querySelector('.hb-agent-preview h2')?.textContent).toBe('本机')
+    expect(document.querySelectorAll('button.hb-usage__day')).toHaveLength(365)
+    expect(usage).toHaveBeenCalledWith('agent.usage', expect.objectContaining({ days: 365 }), undefined, expect.anything())
+    expect(document.querySelector('.hb-usage__stats strong')?.textContent).toBe('221')
+    expect(document.querySelectorAll('.hb-usage__stats strong')[1]?.textContent).toBe('17')
+    await act(async () => document.querySelector<HTMLElement>('.hb-usage__agents v-button')!.click())
+    expect(document.querySelector('.hb-agent-preview h2')?.textContent).toBe('Local CLI')
     await act(async () => names[1]!.click())
+    expect(document.querySelector('.hb-usage')).toBeNull()
     expect(document.querySelector('.hb-agent-preview')?.textContent).toContain('当前主机离线')
     expect(document.querySelector('.hb-agent-preview')?.textContent).not.toContain('Local CLI')
     expect(load).toHaveBeenCalledExactlyOnceWith('')

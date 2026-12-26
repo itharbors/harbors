@@ -1,3 +1,4 @@
+import { installTestAgent } from '../fixtures/install-test-agent.js'
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -1080,6 +1081,7 @@ process.stdin.on('end', () => {
       await chmod(mockCodexBin, 0o755)
 
       // 1. Start Daemon A with external process-host
+      await installTestAgent(harborHome, 'codex')
       const daemonA = await startHarborDaemon({
         harborHome,
         wsHost: '127.0.0.1',

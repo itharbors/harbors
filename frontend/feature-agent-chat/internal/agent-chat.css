@@ -57,31 +57,13 @@
   width: 100%;
 }
 
-.hb-chat__starter-pill {
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-elevated);
-  color: var(--chat-fg);
-  font-family: inherit;
+.hb-chat__starter-example {
+  width: 100%;
+  color: var(--chat-fg-muted);
   font-size: var(--chat-text-xs);
-  line-height: 1.4;
-  padding: 7px 12px;
-  border-radius: var(--radius-pill);
-  cursor: pointer;
-  transition:
-    background var(--motion-fast) var(--ease-ui),
-    border-color var(--motion-fast) var(--ease-ui),
-    color var(--motion-fast) var(--ease-ui);
-}
-
-.hb-chat__starter-pill:hover:not(:disabled) {
-  background: var(--bg-hover);
-  border-color: var(--border-strong);
-  color: var(--chat-fg-strong);
-}
-
-.hb-chat__starter-pill:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
+  line-height: 1.5;
+  user-select: text;
+  cursor: text;
 }
 
 /* Turn rhythm */
@@ -119,6 +101,7 @@
 
 .hb-chat-row {
   display: flex;
+  justify-content: flex-start;
   align-items: center;
   gap: 6px;
   width: 100%;
@@ -140,12 +123,13 @@
 }
 
 .hb-chat-row:hover {
-  background: var(--chat-row-hover);
+  background: transparent;
   color: var(--chat-fg);
 }
 
 .hb-chat-row:focus-visible {
-  outline: none;
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
 }
 
 .hb-chat-row__chevron {
@@ -200,7 +184,7 @@
 }
 
 .hb-chat-workblock__head:hover {
-  background: var(--chat-row-hover);
+  background: transparent;
   color: var(--chat-fg);
 }
 
@@ -374,6 +358,7 @@
   font-size: var(--chat-text-xs);
 }
 
+.hb-chat-reasoning__trigger:hover .hb-chat-reasoning__label,
 .hb-chat-reasoning__label--active {
   color: var(--chat-fg);
   animation: hb-chat-shimmer 1.6s ease-in-out infinite;
@@ -1662,7 +1647,6 @@
   .hb-chat__composer-card,
   .hb-chat__composer-footer-collapse,
   .hb-chat__compact-mode,
-  .hb-chat__starter-pill,
   .hb-chat__primary-btn,
   .hb-side-drawer-slot,
   .hb-side-drawer,
@@ -1817,7 +1801,6 @@
 @media (any-pointer: coarse) {
   .hb-chat__textarea { font-size: var(--chat-text-sm); line-height: 20px; }
   .hb-chat__approval-actions .hb-btn,
-  .hb-chat__starter-pill { min-height: 30px; }
 }
 
 @supports (-webkit-touch-callout: none) {
@@ -1855,12 +1838,6 @@
 }
 @container (min-width: 511px) and (min-height: 431px) {
   .hb-chat__prose, .hb-chat__reply-meta { padding-left: 34px; }
-}
-.hb-chat__starter-pill {
-  padding: 10px 15px;
-  border: none;
-  box-shadow: var(--glass-lift);
-  font-size: 13px;
 }
 .hb-chat .hb-empty-state__title {
   font-size: 22px;

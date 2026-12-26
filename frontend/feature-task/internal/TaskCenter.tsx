@@ -208,9 +208,7 @@ export interface Props {
     readonly targetType: 'bot' | 'project' | 'terminal'
     readonly targetId: string
     readonly title: string
-    readonly prefillPrompt?: string
   }) => Promise<Result<SessionRecord>>
-  onSessionPrefill?: (sessionId: string, prompt: string | null, options?: { readonly consume?: boolean }) => void
   onOpenSettings?: (section: string) => void
   resolveSessionMirror?: (sessionId: string) => TaskSessionMirror | undefined
 }
@@ -229,7 +227,6 @@ export function TaskCenter({
   sessions: directory = [],
   onOpenSession,
   onCreateSession,
-  onSessionPrefill,
   onOpenSettings,
   resolveSessionMirror
 }: Props) {
@@ -458,12 +455,10 @@ export function TaskCenter({
   navigationRef.current = navigation
   const onOpenSessionRef = useRef(onOpenSession)
   onOpenSessionRef.current = onOpenSession
-  const onSessionPrefillRef = useRef(onSessionPrefill)
-  onSessionPrefillRef.current = onSessionPrefill
   const resolveSessionMirrorRef = useRef(resolveSessionMirror)
   resolveSessionMirrorRef.current = resolveSessionMirror
 
-  function computeTaskPrefillPrompt(target: HostedTask, targetResourceId?: string): string {
+  function computeTaskSendPrompt(target: HostedTask, targetResourceId?: string): string {
     const isCrossHost =
       targetResourceId !== undefined && resourceHost(targetResourceId) !== (target.host ?? '')
     const ctx = buildTaskPromptContext(
@@ -479,18 +474,6 @@ export function TaskCenter({
       { isCrossHost, shareSessionPreviews: !isCrossHost }
     )
     return formatTaskPrompt(target, ctx, { isCrossHost })
-  }
-
-  function syncLinkedSessionPrefills(target: HostedTask) {
-    const notify = onSessionPrefillRef.current
-    if (!notify) return
-    const ids = target.sessionIds?.length ? target.sessionIds : target.sessionId ? [target.sessionId] : []
-    if (!ids.length) return
-    for (const sid of ids) {
-      const kind = sessionsRef.current.find((s) => s.id === sid)?.kind ?? target.sessionRefs?.[sid]?.kind
-      if (kind === 'terminal') continue
-      notify(sid, computeTaskPrefillPrompt(target, sid))
-    }
   }
 
   const clampSnapshotField = (val: string | undefined, maxLen: number) => {
@@ -761,14 +744,6 @@ export function TaskCenter({
     if (layout !== 'list') {
       setLayout('list')
     }
-    if (sessionId) {
-      const latestRow =
-        allRowsRef.current.find((r) => String(r.id) === String(row.id) && (r.host ?? '') === (row.host ?? '')) ?? row
-      const kind = sessionsRef.current.find((s) => s.id === sessionId)?.kind ?? latestRow.sessionRefs?.[sessionId]?.kind
-      if (kind !== 'terminal') {
-        onSessionPrefillRef.current?.(sessionId, computeTaskPrefillPrompt(latestRow, sessionId))
-      }
-    }
     const target: PageSelection = { id: row.id, host: row.host ?? '', sessionId }
     const nav = navigationRef.current
     if (nav) {
@@ -970,21 +945,7 @@ export function TaskCenter({
         const deletedIdSet = new Set(
           deletedSubtree.length ? deletedSubtree.map((r) => String(r.id)) : [deletedId]
         )
-        const removedRows = allRowsRef.current.filter((r) => deletedIdSet.has(String(r.id)))
         allRowsRef.current = allRowsRef.current.filter((r) => !deletedIdSet.has(String(r.id)))
-        for (const removedRow of removedRows) {
-          const oldIds = removedRow.sessionIds?.length
-            ? removedRow.sessionIds
-            : removedRow.sessionId
-              ? [removedRow.sessionId]
-              : []
-          for (const sid of oldIds) {
-            const stillLinked = allRowsRef.current.some((r) =>
-              (r.sessionIds?.length ? r.sessionIds : r.sessionId ? [r.sessionId] : []).includes(sid)
-            )
-            if (!stillLinked) onSessionPrefillRef.current?.(sid, null)
-          }
-        }
         for (const id of deletedIdSet) {
           removeTask(targetHost, id)
         }
@@ -1030,14 +991,6 @@ export function TaskCenter({
           }
         }
 
-        if (enrichedCommand.action === 'unlink' && enrichedCommand.sessionId) {
-          const sid = enrichedCommand.sessionId
-          const stillLinked = allRowsRef.current.some((r) =>
-            (r.sessionIds?.length ? r.sessionIds : r.sessionId ? [r.sessionId] : []).includes(sid)
-          )
-          if (!stillLinked) onSessionPrefillRef.current?.(sid, null)
-        }
-        syncLinkedSessionPrefills(updated)
 
         if (!options?.skipAdvance && !returnToArchiveRef.current) {
           const isRoot = !updated.parent
@@ -1100,14 +1053,11 @@ export function TaskCenter({
     if (!mounted.current || !onCreateSession) return
     const latest = allRowsRef.current.find((r) => String(r.id) === String(taskId))
     if (!latest) return
-    const prefillPrompt =
-      targetType !== 'terminal' ? computeTaskPrefillPrompt(latest, targetId) : undefined
     setError('', String(taskId))
     const createdResult = await onCreateSession({
       targetType,
       targetId,
       title: latest.title,
-      prefillPrompt,
     })
     if (!mounted.current) return
     if (!createdResult.ok) {
@@ -1132,7 +1082,7 @@ export function TaskCenter({
     if (!mounted.current) return
     const latest = allRowsRef.current.find((r) => String(r.id) === String(taskId))
     if (!latest) return
-    const prompt = computeTaskPrefillPrompt(latest, sessionId)
+    const prompt = computeTaskSendPrompt(latest, sessionId)
     setError('', String(taskId))
     const res = await taskApi.sendToSession(sessionId, prompt)
     if (!mounted.current) return
@@ -1140,7 +1090,6 @@ export function TaskCenter({
       setError(res.error.message, String(taskId))
       return
     }
-    onSessionPrefillRef.current?.(sessionId, prompt, { consume: true })
     if (sendTimerRef.current) window.clearTimeout(sendTimerRef.current)
     setSendToast(l('已将任务内容发送到会话', 'Sent task details to session'))
     sendTimerRef.current = window.setTimeout(() => setSendToast(null), 3500)

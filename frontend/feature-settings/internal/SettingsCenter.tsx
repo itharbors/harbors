@@ -20,7 +20,7 @@ const EMPTY_TARGET_OPTION = '__hb_empty_target__'
 
 function SettingsButton({ open, active }: { open: () => void; active?: boolean }) {
   const t = useT()
-  return <Tooltip content={t('settings.title')} side="right">
+  return <Tooltip content={t('settings.title')} side="right" dismissOnClick>
     <v-button type="button" className="hb-rail-btn" data-settings-entry aria-current={active ? 'true' : undefined} aria-label={t('settings.title')} onClick={open}>
       <SettingsIcon size={17} strokeWidth={1.75} aria-hidden />
     </v-button>
