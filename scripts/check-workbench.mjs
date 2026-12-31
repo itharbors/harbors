@@ -605,9 +605,11 @@ experiment: try {
     await page.setViewportSize({ width: 1280, height: 850 })
     await child.locator('[data-settings-entry]:visible').first().click()
     await child.getByText(/^(Devices & connections|设备与连接)$/).first().click()
-    const badge = child.locator('.hb-network-title .hb-current-connection')
+    const badge = child.locator('.hb-network-title .hb-current-connection b')
     const expectPath = async direct => {
-      const label = direct ? /P2P direct|P2P 直连/ : /Official relay|官方中继/
+      const label = direct
+        ? /^(?:P2P direct|Public direct|LAN direct \(P2P\)|P2P 直连|公网直连|局域网直连（P2P）)(?: · IPv[46])?$/
+        : /^(?:Official relay|官方中继)$/
       await until(async () => label.test(await badge.innerText()))
       assert.equal(page.frames()[1], child)
     }
