@@ -68,6 +68,10 @@ jobs:
       - name: Build all packages (hub + full)
         run: pnpm build:full
 
+      - name: Run product journeys in Chrome
+        if: matrix.node-version == 24
+        run: CHROME_PATH="$(command -v google-chrome)" pnpm test:product
+
       - name: Exercise authenticated workbench in isolated Chrome
         if: matrix.node-version == 24
         run: |

@@ -13,7 +13,7 @@
 
 提交 commit 和创建或修改 PR 时，标题统一使用 `type(scope): 摘要` 或 `type: 摘要`，例如 `fix(nodes): 修复重连后工作台误报未授权`。类型、破坏性变更标记和本地校验命令见[开发流程](docs/guides/contributing/development-workflow.md#标题规范)。
 
-行为变更按[可测试性规范](docs/guides/contributing/testability.md)和[测试策略](docs/guides/contributing/testing-strategy.md)选择验证层级。PR 写明受保护行为、能触发失败的反例、完成条件、验证环境及未覆盖风险。测试变更须核对 `pnpm review:tests --base upstream/main`，交代原保护和替代证据。
+新增测试按行为分层。原子规则放 `tests/unit/`，公开接口黑盒测试放 `tests/module/`，真实浏览器旅程放 `tests/product/journeys/`。交互变更补跑相关产品测试。行为变更按[可测试性规范](docs/guides/contributing/testability.md)和[测试策略](docs/guides/contributing/testing-strategy.md)选择验证层级。PR 写明受保护行为、能触发失败的反例、完成条件、验证环境及未覆盖风险。测试变更须核对 `pnpm review:tests --base upstream/main`，交代原保护和替代证据。
 
 ## 2. 架构与质量门禁
 

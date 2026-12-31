@@ -168,3 +168,8 @@ it('formats session:<id> history authors from live sessions, snapshots, bot fall
     formatTaskHistoryAuthor('session:sess_unknown', task, { sessionsById, locale: 'en' })
   ).toEqual({ label: 'Session', isSession: true, sessionId: 'sess_unknown' })
 })
+
+it('counts uppercase checks across CRLF lines without counting empty boxes', () => {
+  expect(checklistCounts('• [X] shipped\r\n\r\n- [x]   \r\n[ ] pending')).toEqual({ done: 1, total: 2 })
+  expect(checklistCounts('[X]   \n- [ ]')).toBeUndefined()
+})

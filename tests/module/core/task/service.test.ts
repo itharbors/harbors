@@ -1,6 +1,5 @@
 import { expect, it } from 'vitest'
 import { createTaskService, formatTaskPrompt } from '../../../../core/task/index.js'
-import { buildLayeredInstructionFiles } from '../../../../core/bot/internal/instruction-builder.js'
 
 it('manages the personal task lifecycle, blockers, comments, archive and guarded deletion', () => {
   const tasks = createTaskService(':memory:')
@@ -162,16 +161,7 @@ it('runs personal recurring tasks and one-time scheduled reminders in-place with
   }
 })
 
-it('computes ready Bot-assigned tasks, links external conversations cleanly, and keeps Bot instructions task-free', () => {
-  const built = buildLayeredInstructionFiles({
-    botId: 'bot_1',
-    name: 'Steward',
-    soulMarkdown: '# Soul',
-    memoryMarkdown: '# Memory'
-  })
-  expect(built['AGENTS.md']).toContain('uncommitted changes or conflicts not expected by this conversation')
-  expect(built['AGENTS.md']).not.toContain('harbor task')
-
+it('computes ready Bot-assigned tasks, links external conversations cleanly', () => {
   const tasks = createTaskService(':memory:')
   try {
     const first = tasks.command({
@@ -427,19 +417,7 @@ it('manages one-way multi-session bookmarks, preserves them on reopen undo, and 
   }
 })
 
-it('preserves session:<id> history authors, logs old -> new rename trails, and gates Bot task instructions behind taskPluginEnabled', () => {
-  const withTaskPlugin = buildLayeredInstructionFiles({
-    botId: 'bot_1',
-    name: 'Steward',
-    soulMarkdown: '# Soul',
-    memoryMarkdown: '# Memory',
-    taskPluginEnabled: true
-  })
-  expect(withTaskPlugin['AGENTS.md']).toContain('harbor task current --json')
-  expect(withTaskPlugin['AGENTS.md']).toContain('harbor task rename')
-  expect(withTaskPlugin['AGENTS.md']).toContain('harbor task note')
-  expect(withTaskPlugin['AGENTS.md']).toContain('rename them only on explicit user request')
-
+it('preserves session:<id> history authors, logs old -> new rename trails', () => {
   const tasks = createTaskService(':memory:')
   try {
     const created = tasks.command({

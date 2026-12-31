@@ -66,7 +66,7 @@ export function normalizeSecurityTestPath(rawPath, rootDir = process.cwd()) {
     }
   }
 
-  const markerMatch = normalizedRaw.match(/.*(\/tests\/(?:unit|e2e|security)\/.*)$/)
+  const markerMatch = normalizedRaw.match(/.*(\/tests\/(?:unit|module|e2e|security)\/.*)$/)
   if (markerMatch) {
     return markerMatch[1].slice(1)
   }
