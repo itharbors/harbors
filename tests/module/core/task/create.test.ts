@@ -9,7 +9,9 @@ function setup() {
 
 it('rejects a blank title without leaving a partial task, then accepts a corrected title once', () => {
   const tasks = setup()
-  expect(() => tasks.command({ action: 'create', fields: { title: ' \t ' } })).toThrow('请填写任务标题')
+  for (const title of ['   ', ' \t ']) {
+    expect(() => tasks.command({ action: 'create', fields: { title } })).toThrow('请填写任务标题')
+  }
   expect(tasks.list()).toEqual([])
   const created = tasks.command({ action: 'create', fields: { title: '核对清单' } })
   expect(created.id).toMatch(/\S/)

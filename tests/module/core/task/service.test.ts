@@ -4,8 +4,6 @@ import { createTaskService, formatTaskPrompt } from '../../../../core/task/index
 it('manages the personal task lifecycle, blockers, comments, archive and guarded deletion', () => {
   const tasks = createTaskService(':memory:')
   try {
-    expect(() => tasks.command({ action: 'create', fields: { title: '   ' } })).toThrow('请填写任务标题')
-
     const dep = tasks.command({
       action: 'create',
       fields: { title: 'Prepare spec', tags: ['docs'], priority: 1 }
