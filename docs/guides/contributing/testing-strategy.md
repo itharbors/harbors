@@ -14,6 +14,14 @@
 
 `pnpm test:product:smoke` 筛选 `@smoke`，CI 在 Node 24 的 Chrome 上单独执行全部产品旅程。浏览器套件独立于本地 `pnpm check`，涉及交互时补跑相应旅程。现有 `tests/e2e/` 保留 CLI、跨进程和多机链路，`tests/security/` 与 `tests/real-cli/` 分别维护专项验证。历史混合用例按实际观察边界拆分，迁移时核对原断言、必跑清单和执行报告。
 
+## 线上 CI 与本地复现
+
+- PR 和 main 推送在 Ubuntu 分别构建 Node 22、24 的产物。同一次运行内按 Node 版本复用构建目录，独立包检查始终从无前端构建产物的工作区启动。
+- 两个版本都运行完整回归。每个版本以排序后的文件清单交错分成两组，分别执行 `pnpm test:regression 1/2` 和 `pnpm test:regression 2/2`。每组核对实际文件、数量、跳过和重试。本地 `pnpm test:regression` 一次跑完两组。两版本也都执行安全、零外发、主流程、乱序与签名验证。
+- Node 24 集中执行文档、类型、架构、兼容、前端异步与资源检查。依赖审计按公告编号、包和版本标记[已有问题](../../../scripts/check-audit.mjs)，新增高危或严重问题、无法解析报告均失败。修复依赖后应移除对应记录。
+- `CI required` 汇总构建、回归、质量、运行时、独立包和浏览器六组作业。任一组失败、取消或意外跳过都不能获得成功结论。PR 的测试变更摘要只供评审。
+- 每天 UTC 18:23（北京时间次日 02:23）或手动触发时勾选 `extended`，另跑直连和三种连续性场景，以及 macOS、Windows 的协议、任务与终端基础测试。真实 Unix PTY 只在支持的平台运行。额外作业单独报告，原厂 CLI 未安装记为跳过。发布工作流在生成发布包前执行本地全量门禁与浏览器产品旅程。
+
 ## 如何维护测试保护
 
 普通回归以自动发现为主。只固定少量一旦漏跑就会损失关键保护的文件。新增一般用例不需要登记。涉及多次执行、越权、数据丢失等高风险场景时，先看现有必跑套件能否承载。安全套件另按[安全验证矩阵](../../security/verification-matrix.md)维护。
@@ -69,7 +77,7 @@ CI 作业失败与远端仓库的合并保护分别核实。原厂 CLI、真实�
 
 ### 远程工作台浏览器回归
 
-使用 Node 24 和本机 Chrome，在临时目录安装与 CI 一致的 `playwright-core@1.61.1`。将 `PLAYWRIGHT_CORE` 设为该目录下 `node_modules/playwright-core` 的绝对路径，必要时用 `CHROME_PATH` 指定 Chrome。准备好依赖后在仓库根目录按顺序执行下列命令。
+使用 Node 24 和本机 Chrome，默认使用工作区锁定的 Playwright。必要时用 `CHROME_PATH` 指定 Chrome。准备好依赖后在仓库根目录按顺序执行下列命令。
 
 ```sh
 pnpm release:gateway

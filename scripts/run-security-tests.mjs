@@ -399,6 +399,10 @@ export function runVitestGate({ mode, rootDir = process.cwd(), args, expectedFil
       return 1
     }
     const evaluation = evaluateSecurityTestReport(report, { expectedFiles, rootDir, label: mode, allowedSkips })
+    if (mode === 'regression' && evaluation.executedFiles.length !== expectedFiles.length) {
+      console.error('Regression file count mismatch. Check shard filters and discovery.')
+      return 1
+    }
     const summary = mode === 'security' || mode === 'zero-egress'
       ? formatSecurityGateSummary(evaluation, mode)
       : [`${mode}: ${evaluation.executedFiles.length}/${expectedFiles.length} files, ${evaluation.passedTests} passed`, ...evaluation.errors].join('\n')
