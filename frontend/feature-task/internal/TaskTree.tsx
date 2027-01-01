@@ -396,7 +396,7 @@ export function TaskTree({
           title={tooltip}
           aria-label={tooltip}
           leadingIcon={badge && name ? (
-            <span className="task-tree__host" title={hostTitle} aria-hidden="true">
+            <span className="task-tree__host" data-offline={offline || undefined} title={hostTitle} aria-hidden="true">
               <HostLabel name={Array.from(name.trim())[0] || '?'} title={hostTitle} tone={badge.tone} />
               {offline && <UnlinkIcon className="task-tree__disconnect" size={11} strokeWidth={3} />}
             </span>

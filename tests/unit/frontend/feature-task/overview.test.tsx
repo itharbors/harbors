@@ -796,8 +796,11 @@ it('keeps an online peer with a missing session clickable and distinguishes sync
       onOpenSession={() => ({ status: 'unavailable', reason })} />
   ))
   await renderHost(true)
+  const hostIcon = el.querySelector<HTMLElement>('.task-tree__host')!
+  expect(hostIcon.dataset.offline).toBe('true')
   expect(el.querySelector('.task-tree__disconnect')).toBeTruthy()
   await renderHost(false)
+  expect(el.querySelector<HTMLElement>('.task-tree__host')!.dataset.offline).toBeUndefined()
   expect(el.querySelector('.task-tree__disconnect')).toBeNull()
   const session = el.querySelector<HTMLButtonElement>('.task-tree__session')!
   const notReady = /Mac（会话未就绪）|Mac \(session not ready\)/

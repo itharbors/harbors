@@ -2514,6 +2514,10 @@
   font-weight: 600;
 }
 
+.task-tree__host[data-offline='true'] > :is(.hb-node-label, img) {
+  filter: grayscale(1);
+}
+
 .task-tree__disconnect {
   position: absolute;
   right: -3px;
