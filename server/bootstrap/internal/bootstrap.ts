@@ -26,7 +26,6 @@ import {
 } from '@harbor/agent-adapters'
 import {
   defaultAttachmentCapabilities,
-  hostKey,
   onHostId,
   PROTOCOL_VERSION,
   resolveDefaults,
@@ -48,6 +47,7 @@ import {
   builtInSessionTypes,
   createAgentSupervisor,
   latestTurn,
+  taskHasSession,
   createEventBus,
   createSessionService,
   createSqliteStorage,
@@ -570,16 +570,8 @@ export async function startHarborDaemon(
   resolveInheritedTaskId = ({ sessionId, createdBySessionId }) => {
     if (!taskPluginAvailable()) return undefined
     const localNid = slots.tasks.getNodeId()
-    const matchesSession = (t: import('@harbor/contracts').TaskRecord, sid: string): boolean => {
-      if (t.archived) return false
-      const ids = t.sessionIds?.length ? t.sessionIds : t.sessionId ? [t.sessionId] : []
-      const qualified = localNid ? hostKey(localNid, sid) : undefined
-      return (
-        t.launchSessionId === sid ||
-        (qualified !== undefined && t.launchSessionId === qualified) ||
-        ids.some((item) => item === sid || (qualified !== undefined && item === qualified))
-      )
-    }
+    const matchesSession = (t: import('@harbor/contracts').TaskRecord, sid: string) =>
+      !t.archived && taskHasSession(t, sid, localNid)
     const all = slots.tasks.list()
     const direct = all.find((t) => matchesSession(t, sessionId))
     if (direct) return direct.id

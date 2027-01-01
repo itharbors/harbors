@@ -31,6 +31,7 @@ import {
   add,
   blockers,
   startBlockers,
+  isTaskVisibleToSession,
   findAndBreakCycles,
   log,
   requireTask,
@@ -83,21 +84,6 @@ export interface TaskServiceOptions {
 }
 
 const MAX_STORED_RUNS = 200
-
-function isTaskVisibleToSession(task: TaskRecord, sessionId: string, nodeId: string): boolean {
-  const ids = normalizeSessionIds(task.sessionIds, task.sessionId)
-  const qualified = nodeId ? hostKey(nodeId, sessionId) : undefined
-  if (task.launchSessionId === sessionId || (qualified && task.launchSessionId === qualified)) return true
-  if (ids.some((sid) => sid === sessionId || (qualified !== undefined && sid === qualified))) {
-    return true
-  }
-  const sessionAuthor = formatTaskSessionAuthor(sessionId)
-  const qualifiedAuthor = qualified ? formatTaskSessionAuthor(qualified) : undefined
-  return (
-    task.author === sessionAuthor ||
-    (qualifiedAuthor !== undefined && task.author === qualifiedAuthor)
-  )
-}
 
 function localDay(date = new Date()) {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10)
@@ -203,45 +189,34 @@ function scheduleConfigSignature(schedule?: TaskSchedule): string {
   })
 }
 
-export function createTaskService(
-  dbPath: string,
-  repositoryFactoryOrOptions?: typeof createTaskRepository | TaskServiceOptions,
-  maybeOptions?: TaskServiceOptions
-) {
-  const repositoryFactory =
-    typeof repositoryFactoryOrOptions === 'function' ? repositoryFactoryOrOptions : createTaskRepository
-  const options: TaskServiceOptions =
-    typeof repositoryFactoryOrOptions === 'object' && repositoryFactoryOrOptions !== null
-      ? repositoryFactoryOrOptions
-      : (maybeOptions ?? {})
-
+export function createTaskService(dbPath: string, options: TaskServiceOptions = {}) {
   const now = options.now ?? (() => Date.now())
   let isLedgerPeerFn = options.isLedgerPeer
   let isPeerOnlineFn = options.isPeerOnline
   const db = new DatabaseSync(dbPath)
   if (dbPath !== ':memory:') db.exec('PRAGMA journal_mode = WAL;')
   db.exec('PRAGMA busy_timeout = 5000;')
-  const repo = repositoryFactory(db, options.nodeId)
+  const repo = createTaskRepository(db, options.nodeId)
   let localNodeId = options.nodeId?.trim() || repo.getOrCreateLocalNodeId()
   if (options.nodeId?.trim()) repo.metaSet('node_id', localNodeId)
-  let uidCounter = 0
-  let uidSeq = 0
+  // A restart can revisit the same millisecond. Keep the base-36 wire format
+  // but start each service in an independent sequence, including after clock rollback.
+  let uidSeq = BigInt('0x' + randomUUID().replaceAll('-', ''))
 
   let rows = repo.list()
   let lastHlc: string | undefined = repo.metaGet('last_hlc')
   let originSeq = repo.maxSeqForOrigin(localNodeId)
 
+  function nextIdSequence(): string {
+    return (++uidSeq).toString(36).padStart(25, '0')
+  }
+
   function mintUid(): string {
-    const prefix = taskIdPrefix(localNodeId)
-    uidCounter = (uidCounter + 1) & 0xfffff
-    const ts = now().toString(36)
-    const seqPart = (++uidSeq).toString(36)
-    const ctr = uidCounter.toString(36)
-    return `${prefix}-${ts}${seqPart}${ctr}`
+    return `${taskIdPrefix(localNodeId)}-${now().toString(36)}${nextIdSequence()}`
   }
 
   function mintLaunchId(prefix: 'launch' | 'manual' | 'retry', atMs: number): string {
-    return `${prefix}-${atMs.toString(36)}-${(++uidSeq).toString(36)}`
+    return `${prefix}-${atMs.toString(36)}-${nextIdSequence()}`
   }
 
   function nextLocalHlc(): string {
@@ -674,12 +649,11 @@ export function createTaskService(
       input.runNowSafetyMode !== undefined || input.runNowNativeLaunchMode !== undefined
     ) throw Error('任务已统一继承 Bot 权限，请在 Bot 默认设置中调整')
     const note = input.note?.trim() ?? ''
+    const allowedRows = actor.kind === 'managed_session'
+      ? rows.filter(t => isTaskVisibleToSession(t, actor.sessionId, localNodeId))
+      : rows
     if (input.action === 'create') {
       if (!input.fields?.title?.trim()) throw Error('请填写任务标题')
-      const allowedRows =
-        actor.kind === 'managed_session'
-          ? rows.filter((t) => isTaskVisibleToSession(t, actor.sessionId, localNodeId))
-          : rows
       const resolvedFields = resolveFieldRefs(
         input.fields,
         allowedRows,
@@ -705,7 +679,7 @@ export function createTaskService(
       return structuredClone(rows.find((r) => r.id === created.id)!)
     }
 
-    const current = requireTask(rows, input.id)
+    const current = requireTask(allowedRows, input.id)
     checkVersion(current, input.version)
 
     if (input.action === 'delete') {

@@ -67,7 +67,7 @@ Harbors 提供同构的动态 Agent 适配器架构，允许官方维护团队�
 3. **三态平滑交接（`core/agent-supervisor`）**：
    - `ActiveStructuredHandle` 创建时固化 `{ adapterInstance, adapterGeneration, supportsInterrupt, supportsResume }` 快照；即使插件在会话运行中途被热更或卸载，在途会话仍凭自身快照正常支持 `interrupt` 与可恢复休眠。
    - 当某 `kind` 产出新 `generation` 或被卸载时：
-     - **可回收的会话**。到达 `idle` 或 `error` 后，[监督器](../../../core/agent-supervisor/internal/agent-supervisor.ts)还要检查发送、在途轮次、审批、重试和队列。满足回收条件才执行 `hibernate`。更新后下次唤醒使用新版，卸载后须先补装同 ID 插件。
+     - **可回收的会话**。到达 `idle` 或 `error` 后，[监督器](../../../core/agent-supervisor/internal/agent-supervisor.ts)还要检查发送、在途轮次、审批、重试和队列。满足条件后，可恢复的空闲会话进入休眠。错误会话释放运行时并保留错误状态，无历史的空会话可直接回收。更新后下次唤醒使用新版，卸载后须先补装同 ID 插件。
      - **在途会话**。运行中、等待工具审批或等待用户回答（`waiting_input`）时保留旧句柄。轮次结束后重新检查回收条件。见[热更新交接回归](../../../tests/unit/core/agent-supervisor/graceful-drain-hot-update.test.ts)。
      - **旧版实例销毁**：旧版 `IAgentAdapter` 活跃引用计数归零后自动调用 `await prevAdapter.dispose?.()`，并同步清空该 `kind` 的 `quotaTracker` 与 `commandCache` 缓存。
 4. **全端 WS 实时广播**：插件变更后，后端广播 `settings.changed`、`node.changed(topic: "catalog")`、配对节点 `nodes.publish("catalog")` 及受影响会话的 `session.updated`；前端防抖联动刷新本机与远端主机的 `loadCatalog()`、`loadPlugins(host)` 与 `modelOptions`。

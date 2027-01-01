@@ -94,7 +94,7 @@ pty/
 ├── foreground-probe/    # [Level 0] 前台进程组 fg_pgid 与 argv 探测
 ├── flow-control/        # [Level 0] 有界队列与 pause/resume 背压控制
 ├── vt-emulator/         # [Level 0] @xterm/headless + SerializeAddon 快照与 OSC 扫描
-├── session-runtime/     # [Level 1] 组合以上 4 个原子模块，实现 IPtyRuntime
+├── session-runtime/     # [Level 1] 实现 IPtyRuntime -> process-spawn, foreground-probe, flow-control, vt-emulator
 └── index.ts             # 导出 createPtyRuntime 与 spawnPtyProcess 底层进程原语
 ```
 
@@ -111,7 +111,7 @@ agent-adapters/
 ├── acp-adapter/         # [Level 1] 通用 ACP 协议适配 -> event-normalizer
 ├── generic-pty-adapter/ # [Level 1] 未知 CLI 兜底适配 -> event-normalizer
 ├── adapter-registry/    # [Level 2] 动态注册表 (register/unregister/catalog) -> event-normalizer, hook-bridge, plugin-loader, process-detector
-└── index.ts             # 仅导出 createAgentRegistry 与 loadAgentPluginsIntoRegistry
+└── index.ts             # 公开注册表、插件管理器、驱动工厂、模型查询以及加载、验证与分发接口
 ```
 > 每个 `*-adapter/` 文件夹都是完全孤立的模块，禁止互相引用。
 
@@ -152,9 +152,9 @@ server/
 ├── transport-common/    # [Level 0] 鉴权后帧路由、连接契约、回包编码与送达观察 -> contracts
 ├── process-host/        # [Level 1] Detached 子进程 Sidecar 与客户端（无业务状态，仅依赖 contracts/pty/auth/socket-publisher）
 ├── transport-unix/      # [Level 1] 本地 Unix Socket / Named Pipe 传输 -> auth, socket-publisher, transport-common
-├── transport-ws/        # [Level 1] 本机 WebSocket、HTTP 附件和预览 -> auth, transport-common
+├── transport-ws/        # [Level 1] 本机 WebSocket、HTTP 附件和预览 -> auth, transport-common, core（附件类型和图片判断）
 ├── rpc-dispatcher/      # [Level 1] 协议路由、订阅分发与二进制帧转发 -> core, auth, transport-common
-├── bootstrap/           # [Level 2] 唯一组合根：注入 pty + agent-adapters + process-host + hub -> core + transports
+├── bootstrap/           # [Level 2] 守护进程组合根 -> auth, nodes, process-host, rpc-dispatcher, transport-unix, transport-ws, core, pty, agent-adapters（Hub 经 nodes 接入）
 ├── process-host.ts      # Detached Sidecar 独立可执行入口 (server/dist/process-host.js)
 └── index.ts
 ```
@@ -168,7 +168,7 @@ cli/
 ├── cmd-workspace/       # [Level 2] harbor ws create|ls|rm -> rpc-client
 ├── cmd-terminal/        # [Level 2] harbor term new|attach|ls|send -> rpc-client
 ├── cmd-agent/           # [Level 2] harbor session / harbor agent 插件与编排管理 -> rpc-client
-├── entry/               # [Level 3] 参数解析与子命令注册 -> cmd-*, rpc-client
+├── entry/               # [Level 3] 参数解析与子命令注册 -> cmd-daemon, cmd-workspace, cmd-terminal, cmd-agent, rpc-client
 └── index.ts
 ```
 
@@ -198,8 +198,7 @@ frontend/
 ├── feature-bot/         # [Level 3] Bot 侧栏、资料、人设、记忆、默认设置与会话操作插件 -> plugin-api, state-bots, state-agents, state-settings, agent-ui, design-system, markdown-renderer
 ├── feature-connection/  # [Level 3] 启动前门禁、连接状态挂件与三子页连接/多机/设备管理插件 -> plugin-api, state-connection, design-system
 ├── app-shell/           # [Level 4] 工作台导航、插件槽位承载、资源校验与会话展示上下文（严禁依赖任何业务 feature-*）-> workbench, feature-settings, agent-ui, design-system, plugin-api, protocol-client, state-agents, state-bots, state-connection, state-settings, state-terminals, state-workspaces
-├── main.tsx             # [Level 5] 内置插件清单与 React 组合入口
-└── index.ts
+└── main.tsx             # [Level 5] 内置插件清单与 React 组合入口
 ```
 
 #### 静态依赖核对
@@ -259,16 +258,18 @@ flowchart LR
 
 ### 业务插件的执行事实和启动顺序
 
-- [业务插件控制协议](../protocol/business-plugin-control.md)定义能力与后台作业。Task 管理账本和启动意图，宿主按目标能力协调会话启动。同步提交后才核实启动意图、依赖、关联和目标。主机默认最多同时运行 4 条任务对话。未知结果先核实。
+- [业务插件控制协议](../protocol/business-plugin-control.md)定义能力与后台作业。Task 管理账本和启动意图，宿主按目标能力协调会话启动。同步提交后才核实启动意图、依赖、关联和目标。默认派发并发预算为 4，计入正在启动的任务和关联本机运行会话的进行中任务。远端所有会话并不共用此上限。未知结果先核实。
 - 成功发布 Unix socket 并复核选择后才能接管 Worker 回报队列。编排停用时不执行恢复，重新启用先核对再接收新执行或发送回报。待接管实例不改变活跃发送。
 
 ### Task 漫游账本与本机合并回滚存储
 
 `core/task` 在本地 SQLite 中按“共享终态层 + 本机私有审计层”维护四类表（详见 [ADR-0018](../adr/ADR-0018-roaming-task-ledger-and-local-merge-reflog.md)）：
-1. **`tasks`（物化当前视图表）**：主键采用全局唯一紧凑 `TaskUid`（`<8位节点前缀>-<ULID>`，兼容保留存量整数 `legacy_local_id` 索引），保存任务属性、跨机会话引用列表 `sessionIds[]`（含主机/标题只读离线快照）、四态生命周期（`todo | in_progress | done | cancelled`）与 `deleted_hlc` 删除墓碑（实时状态投影 `sessionMirrors` 仅在查询时只读组装，不落入任务表）。
+1. **`tasks`（物化当前视图表）**：主键采用不透明标识 `TaskUid`（带节点前缀，兼容保留存量整数 `legacy_local_id` 索引），保存任务属性、跨机会话引用列表 `sessionIds[]`（含主机/标题只读离线快照）、四态生命周期（`todo | in_progress | done | cancelled`）与 `deleted_hlc` 删除墓碑（实时状态投影 `sessionMirrors` 仅在查询时只读组装，不落入任务表）。
    定时和循环触发沿用原任务。每期以 `runId` 区分，写入 `task_set_elements` 的 `runs` 集合。账本合并按期次去重，跨机投递另按[节点协议](../protocol/nodes.md#跨主机委派启动)核实。
 2. **`task_mutations`（跨账本节点同步的 HLC 增量日志表）**：按 `(origin_node_id, origin_seq)` 记录标量 LWW、集合元素增删（`added_hlc` / `removed_hlc`）、Delete-Wins 墓碑与备注追加；合并事务内对离线并发依赖成环执行确定性自动破环。
 3. **`task_sync_peers`（本机私有表）**：记录显式开启「共享个人任务账本」的对端节点及 `VersionVector` 同步水位。
 4. **`task_merge_batches` & `task_merge_undo_entries`（本机私有 `reflog` 表，绝不跨机同步）**：记录每次合入批次与合入前本机旧值 `Before-Image`，支撑公私误混库时一键断连物理抹除（Purge）回滚。删除或回滚任务卡片不会级联删除已产生的独立对话历史。
+
+[任务服务](../../core/task/internal/service.ts)创建任务、启动意图、手动期次和重派编号时，在时间字段之外使用随机起点的递增序号，降低服务重建或时钟回拨时复用旧编号的风险。计划期次仍按计划时间计算。恢复时使用原已保存的标识，客户端不从编号推断时间顺序。见[重开账本回归](../../tests/module/core/task/service.test.ts)。
 
 操作历史的离线清理步骤见[离线迁移](../guides/usage/compact-tasks.md)。

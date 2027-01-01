@@ -65,19 +65,19 @@
 
 ## 4. `harbor task` 与开机自启命令行速查
 
-用户在普通终端用 `harbor task list` 查找任务。`harbor task current` 仅限受管会话，且仅匹配已绑定任务。
+用户在普通终端用 `harbor task list` 查找任务。`harbor task current` 仅限受管会话。项目子会话还可查阅父会话绑定的任务。
 
 任务插件启用后，受管会话按[任务权限矩阵](../../security/permission-matrix.md)操作。
 
 | 操作 | 受管会话的用法 |
 | --- | --- |
-| 查找 | `list` 和 `get <id>` 可查已绑定到本会话或由本会话创建的任务。`current` 和省略编号的 `get`、`rename`、`note` 仅匹配实际绑定项（`boundOnly: true`），不会选中未绑定的新草稿 |
-| 更新 | 对可见任务用 `rename` 或 `edit --title` 修改标题，用 `note` 或 `comment` 追加备注 |
+| 查找 | `list` 和 `get <id>` 可查直接绑定、本会话创建和允许继承的父会话绑定项。`current` 和省略编号的 `get`、`rename`、`note` 仅查直接或继承的绑定项（`boundOnly: true`），不会选中未绑定的新草稿 |
+| 更新 | 仅对直接绑定或本会话创建的任务用 `rename` 或 `edit --title` 修改标题，用 `note` 或 `comment` 追加备注 |
 | 创建 | 用户明确要求时，Bot 和项目会话（含项目子会话）可用 `create` 创建 `todo` 草稿。旁路侧聊不能创建 |
 
-草稿可用 `--title`、`--description`、`--acceptance`、`--priority`、`--planned`、`--due`、`--tags`、`--parent`、`--depends` 和 `--bot`。父任务与依赖须可见，指派不会自动启动。直接写入草稿时不能配置定时、循环、`--safety`、`--native-mode`、`--session` 或 `--source`。服务端记录作者 `session:<sessionId>`。其他任务操作和无关私人任务对受管会话不可用。
+草稿可用 `--title`、`--description`、`--acceptance`、`--priority`、`--planned`、`--due`、`--tags`、`--parent`、`--depends` 和 `--bot`。仅从父会话继承的只读任务不能作为父任务或依赖，指派不会自动启动。直接写入草稿时不能配置定时、循环、`--safety`、`--native-mode`、`--session` 或 `--source`。服务端记录作者 `session:<sessionId>`。其他任务操作和无关私人任务对受管会话不可用。
 
-**需要确认的变更**。非旁路的本机受管会话可以申请创建定时任务、修改已有可见任务的普通字段或设置排期。可一次提交清单和排期。父子关系和依赖变更不在确认范围内。
+**需要确认的变更**。非旁路的本机受管会话可以申请创建定时任务、修改直接绑定或本会话所建任务的普通字段或设置排期。可一次提交清单和排期。父子关系和依赖变更不在确认范围内。
 
 ```sh
 harbor task edit ID --acceptance $'- [ ] 核对来源\n- [ ] 生成选题卡' --every daily --time 06:00 --timezone Asia/Shanghai --on-miss catch-up --json
