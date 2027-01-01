@@ -53,7 +53,9 @@ function loader() {
         }
         document.addEventListener('click', follow, true)
         document.addEventListener('auxclick', follow, true)
+        if (event.data.route) history.replaceState(null, '', 'about:srcdoc' + event.data.route)
         const session = {
+          syncTab: () => storage.postMessage({ type: 'tab', title: document.title, route: location.hash }),
           nodeId,
           port,
           save: (blob: Blob, name: string) => storage.postMessage({ blob, name }),
@@ -72,6 +74,7 @@ function loader() {
             storage = ports[1]!
             linkKey = data.linkKey
             bind(storage)
+            session.syncTab()
             session.onTransport?.(true)
           }
         }
