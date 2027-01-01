@@ -240,8 +240,8 @@ export function createTaskService(
     return `${prefix}-${ts}${seqPart}${ctr}`
   }
 
-  function mintLaunchId(prefix = 'launch'): string {
-    return `${prefix}-${now().toString(36)}-${(++uidSeq).toString(36)}`
+  function mintLaunchId(prefix: 'launch' | 'manual' | 'retry', atMs: number): string {
+    return `${prefix}-${atMs.toString(36)}-${(++uidSeq).toString(36)}`
   }
 
   function nextLocalHlc(): string {
@@ -744,7 +744,7 @@ export function createTaskService(
         throw Error('请先处理当前期次，再立即运行')
       }
       const today = rulePlannedDay(nowMs, task.schedule)
-      const manualRunId = `manual-${nowMs.toString(36)}-${(++uidSeq).toString(36)}`
+      const manualRunId = mintLaunchId('manual', nowMs)
       task.acceptance = resetChecklistChecks(task.acceptance)
       task.planned = today
       delete task.missedScheduleAtMs
@@ -933,7 +933,7 @@ export function createTaskService(
         delete task.dispatchRequestedAtMs
         delete task.lastCompletedCycle
         if (isRec) {
-          const runId = task.activeCycleRunId ?? mintLaunchId('manual')
+          const runId = task.activeCycleRunId ?? mintLaunchId('manual', nowMs)
           task.activeCycleRunId = runId
           if (task.assigneeBotId) {
             task.activeLaunchId = runId
@@ -944,7 +944,7 @@ export function createTaskService(
             status: 'running'
           })
         } else if (task.assigneeBotId && linked.length === 0) {
-          task.activeLaunchId = mintLaunchId('launch')
+          task.activeLaunchId = mintLaunchId('launch', nowMs)
         }
         log(task, input.action, note, 'user', undefined, nowMs)
         break
@@ -1016,7 +1016,7 @@ export function createTaskService(
           if (!startBlockers(candidate, task).length) {
             task.status = 'in_progress'
             if (task.assigneeBotId) {
-              const retryId = task.activeCycleRunId ?? mintLaunchId(isRec ? 'manual' : 'retry')
+              const retryId = task.activeCycleRunId ?? mintLaunchId(isRec ? 'manual' : 'retry', nowMs)
               task.activeLaunchId = retryId
               task.dispatchRequestedAtMs = nowMs
               if (isRec) {
@@ -1100,7 +1100,7 @@ export function createTaskService(
             (task.activeCycleRunId
               ? (task.runs ?? []).find((r) => r.runId === task.activeCycleRunId)
               : undefined) ?? (task.runs ?? []).find((r) => r.status === 'running' || r.status === 'todo')
-          const runId = openRun?.runId ?? `manual-${doneAt.toString(36)}-${(++uidSeq).toString(36)}`
+          const runId = openRun?.runId ?? mintLaunchId('manual', doneAt)
           task.lastCompletedCycle = {
             runId,
             prevStatus: prevSnap.status,
@@ -1547,7 +1547,7 @@ export function createTaskService(
     )
   }
 
-  function readyForBot(_atMs = now()): TaskRecord[] {
+  function readyForBot(): TaskRecord[] {
     return rows
       .filter((t) => canDispatch(t))
       .sort(
