@@ -91,6 +91,8 @@ it('accepts only the parent, isolates storage, routes links and cleans up failed
   const rpc = { postMessage: vi.fn() }
   storage.onmessage({ data: { type: 'resume', linkKey: 'next', negotiated: { wireVersion: 1 } }, ports: [rpc, next] })
   expect(storage.close).toHaveBeenCalledOnce()
+  expect(next.postMessage).not.toHaveBeenCalled()
+  next.onmessage({ data: 'syncTab' })
   expect(next.postMessage).toHaveBeenCalledWith({ type: 'tab', title: document.title, route: location.hash })
   expect(session.port).toBe(rpc)
   expect(session.negotiated?.wireVersion).toBe(1)

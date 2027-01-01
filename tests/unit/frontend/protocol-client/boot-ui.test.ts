@@ -576,6 +576,7 @@ it.each(['manual', 'automatic'])('retains the sandbox across %s transport recove
   await x.rpc('workspace.list')
   expect(x.socket.send).not.toHaveBeenCalled()
   await x.hello(2)
+  expect(x.ports[3]!.postMessage).toHaveBeenCalledWith('syncTab')
   expect(document.body.dataset.state).toBe('ready')
   expect(document.body.dataset.retained).toBeUndefined()
   expect(x.iframe.inert).toBe(false)

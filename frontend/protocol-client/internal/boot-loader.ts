@@ -66,6 +66,7 @@ function loader() {
         function bind(control: MessagePort) {
           control.onmessage = ({ data, ports }) => {
             if (control !== storage) return
+            if (data === 'syncTab') return session.syncTab()
             if (data === 'offline') return session.onTransport?.(false)
             if (data?.type !== 'resume' || ports.length !== 2) return
             control.close()
@@ -74,7 +75,6 @@ function loader() {
             storage = ports[1]!
             linkKey = data.linkKey
             bind(storage)
-            session.syncTab()
             session.onTransport?.(true)
           }
         }

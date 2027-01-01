@@ -329,6 +329,8 @@ async function start() {
             iframe.inert = false
             delete document.body.dataset.retained
             show('ready', '')
+            // A retained frame can have an unchanged title. Request it after HELLO opens the port.
+            if (previous) storage.port1.postMessage('syncTab')
             if (!assets.saved) notify(l('缓存不可用，本次仅在内存中运行。', 'Cache unavailable. Running in memory only.'))
             stable = setTimeout(resetRecovery, 3000)
             status.dataset.bytes = String(assets.transferred)
