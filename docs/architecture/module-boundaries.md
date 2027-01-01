@@ -192,7 +192,7 @@ frontend/
 ├── feature-settings/    # [Level 2] 纯设置中心框架（导航、搜索、草稿守卫、多目标与多 Tab 承载）-> design-system, plugin-api
 ├── feature-terminal/    # [Level 2] xterm.js 终端视图与终端偏好设置 -> design-system, plugin-api, state-terminals
 ├── feature-agent-chat/  # [Level 3] 原生 Agent / Bot 聊天视图 -> design-system, plugin-api, state-agents, state-resources, state-settings, markdown-renderer, agent-ui
-├── feature-task/        # [Level 2] 独立可选任务看板（清单、三栏看板、层级、循环规则与只读对话镜像）-> design-system, state-tasks, markdown-renderer, plugin-api
+├── feature-task/        # [Level 2] 独立可选任务看板（任务树、标记顺序、循环规则与会话镜像）-> design-system, state-tasks, state-connection, markdown-renderer, plugin-api
 ├── feature-developer/   # [Level 2] 目标主机只读诊断和调用链视图，组合入口注入读取函数 -> design-system、state-connection（仅唤醒合并）
 ├── feature-agent/       # [Level 3] 各插件运行默认值、适配器管理与配额菜单 -> plugin-api, state-agents, state-workspaces, state-settings, agent-ui, design-system
 ├── feature-bot/         # [Level 3] Bot 侧栏、资料、人设、记忆、默认设置与会话操作插件 -> plugin-api, state-bots, state-agents, state-settings, agent-ui, design-system, markdown-renderer
