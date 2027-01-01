@@ -547,9 +547,9 @@ it.each(['manual', 'automatic'])('retains the sandbox across %s transport recove
   expect(x.iframe.remove).toHaveBeenCalledOnce()
 })
 
-it('keeps the original workbench after a failed retry but removes it when authorization is denied', async () => {
+it('keeps the original workbench on transport failure but removes it when authorization is denied', async () => {
   const x = await retainedShell()
-  auth.mockRejectedValueOnce(Error('admission'))
+  auth.mockRejectedValueOnce(Error('Hub WebSocket unavailable'))
   x.retry.onclick()
   await vi.advanceTimersByTimeAsync(0)
   expect(x.iframe.remove).not.toHaveBeenCalled()
@@ -627,4 +627,15 @@ it('does not reuse a sandbox whose grant expired during manifest verification', 
   await vi.advanceTimersByTimeAsync(2000)
   expect(x.iframe.remove).toHaveBeenCalledOnce()
   expect(x.ports[1]!.postMessage).toHaveBeenCalledTimes(1)
+})
+
+it('removes the frozen workbench on ambiguous admission without delivering another port', async () => {
+  const x = await retainedShell(true)
+  auth.mockRejectedValueOnce(Error('admission'))
+  x.events.resume!()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(x.iframe.remove).toHaveBeenCalledOnce()
+  expect(document.body.dataset.retained).toBeUndefined()
+  expect(x.ports[1]!.postMessage).toHaveBeenCalledTimes(1)
+  expect(x.status.textContent).toContain('Host or authorization unavailable')
 })

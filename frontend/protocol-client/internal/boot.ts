@@ -364,7 +364,9 @@ function launch() {
   void start().catch((error) => {
     retrying = false
     const reason = error?.message
-    if (['access', 'target', 'interrupted'].includes(reason)) discard()
+    // A frozen tab can miss revocation. Ambiguous admission must hide the old
+    // sandbox, but only confirmed denial may erase the quarantined draft.
+    if (['access', 'admission', 'target', 'interrupted'].includes(reason)) discard()
     if (reason === 'access') forgetDrafts()
     if (reason === 'Retry deadline') return pause()
     const incompatible = error?.name === 'HubCompatFailureError' || /^Hub connection closed \(4002\)/.test(reason)
