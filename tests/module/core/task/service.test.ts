@@ -1,3 +1,4 @@
+import { legacyStart } from '../../../e2e/legacy-chat-fixture.js'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -717,4 +718,62 @@ it.each([
     expect(next.linkSession(task.id, pending.version, 'late')).toBeUndefined()
     expect(next.list().filter(t => t.launchSessionId === 'chat')).toEqual([resumed])
   })
+})
+
+it('upgrades only proven local user starts once without dispatch or notification', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'task-resume-'))
+  const path = join(dir, 'tasks.db')
+  let tasks = createTaskService(path)
+  try {
+    const parent = tasks.command({ action: 'create', fields: { title: 'parent' } }).id
+    const seed = (session: string, author = 'user') => {
+      const { id } = tasks.command({ action: 'create', fields: { parent, title: session } })
+      tasks.command({ action: 'link', id, sessionId: session })
+      tasks.command({ action: 'edit', id, fields: { assigneeBotId: 'bot' } })
+      tasks.command({ action: 'take', id })
+      tasks.close()
+      legacyStart(path, id, author)
+      tasks = createTaskService(path)
+      return id
+    }
+    seed('managed', 'session:other')
+    seed('missing', '')
+    const manual = tasks.command({ action: 'create', fields: { title: 'manual', sessionIds: ['manual'], assigneeBotId: 'bot' } })
+    tasks.command({ action: 'take', id: manual.id })
+    const single = seed('single')
+    tasks.command({ action: 'link', id: single, sessionId: 'extra' })
+    seed('wrong-bot')
+    const moved = seed('old')
+    tasks.command({ action: 'unlink', id: moved, sessionId: 'old' })
+    tasks.command({ action: 'link', id: moved, sessionId: 'old' })
+    const edited = seed('edited')
+    for (const assigneeBotId of ['other', 'bot']) tasks.command({ action: 'edit', id: edited, fields: { assigneeBotId } })
+    seed('duplicate')
+    const other = tasks.command({ action: 'create', fields: { title: 'another', sessionIds: ['duplicate'] } })
+    tasks.command({ action: 'take', id: other.id })
+    seed('reserved')
+    const reservation = tasks.command({ action: 'create', fields: { title: 'busy', sessionIds: ['reserved'] } })
+    tasks.command({ action: 'start', id: reservation.id, version: reservation.version, sessionId: 'reserved',
+      delivery: { phase: 'reserve', id: 'delivery' } })
+    const id = seed('original')
+    const note = () => tasks.command({ action: 'comment', id, note: 'progress' },
+      { kind: 'managed_session', sessionId: 'original', botId: 'bot' })
+    expect(note).toThrow()
+    const before = tasks.list()
+    tasks.upgradeLegacyStarts((session, bot) => bot === (session === 'wrong-bot' ? 'other' : 'bot'))
+    const after = tasks.list()
+    expect(after).toEqual(before.map(t => t.id === id ? { ...t, launchSessionId: 'original', version: t.version + 1 } : t))
+    expect(tasks.progress.batches()).toEqual([])
+    expect(tasks.readyForBot()).toEqual([])
+    tasks.close()
+    tasks = createTaskService(path)
+    tasks.upgradeLegacyStarts(() => true)
+    expect(tasks.list()).toEqual(after)
+    note()
+    tasks.command({ action: 'comment', id, attention: 'request', note: 'check' })
+    expect(tasks.progress.batches().map(b => b.owner)).toEqual(['original'])
+  } finally {
+    tasks.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
